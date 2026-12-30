@@ -35,6 +35,27 @@ export default async function RootLayout({
         <div className="shell">
           <Nav playerName={player?.display_name} teamName={player?.team_name} />
           <main>{children}</main>
+          <footer className="site-footer">
+            <p>
+              Schedule data ©{" "}
+              <a
+                href="https://github.com/nflverse/nflverse-data"
+                target="_blank"
+                rel="noreferrer"
+              >
+                nflverse
+              </a>{" "}
+              /{" "}
+              <a href="https://github.com/leesharpe/nfldata" target="_blank" rel="noreferrer">
+                Lee Sharpe nfldata
+              </a>
+              , licensed under{" "}
+              <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">
+                CC BY 4.0
+              </a>
+              .
+            </p>
+          </footer>
         </div>
       </body>
     </html>

@@ -21,7 +21,16 @@ export type Game = {
   kickoff_at: string;
   away_score: number | null;
   home_score: number | null;
+  external_game_id: string | null;
   created_at: string;
+};
+
+export type ScheduleSyncResult = {
+  playoffRowsFound: number;
+  upserted: number;
+  placeholdersRemoved: number;
+  placeholdersKeptWithPredictions: number;
+  message: string;
 };
 
 export type Prediction = {

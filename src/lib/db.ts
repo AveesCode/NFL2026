@@ -1,5 +1,6 @@
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { randomUUID } from "node:crypto";
+import { fetchNflversePlayoffSchedule, PLAYOFF_SEASON } from "./nflverse";
 import { isLocked, scorePrediction } from "./scoring";
 import type {
   ChallengeTeam,
@@ -8,6 +9,7 @@ import type {
   LeaderboardRow,
   Player,
   Prediction,
+  ScheduleSyncResult,
 } from "./types";
 
 type Sql = NeonQueryFunction<false, false>;
@@ -48,6 +50,10 @@ function mapGame(row: Record<string, unknown>): Game {
     kickoff_at: asIso(row.kickoff_at as string | Date),
     away_score: row.away_score === null || row.away_score === undefined ? null : Number(row.away_score),
     home_score: row.home_score === null || row.home_score === undefined ? null : Number(row.home_score),
+    external_game_id:
+      row.external_game_id === null || row.external_game_id === undefined
+        ? null
+        : String(row.external_game_id),
     created_at: asIso(row.created_at as string | Date),
   };
 }
@@ -191,8 +197,16 @@ async function migrate(sql: Sql) {
       kickoff_at TIMESTAMPTZ NOT NULL,
       away_score INTEGER,
       home_score INTEGER,
+      external_game_id TEXT UNIQUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+  // Existing DBs created before schedule sync: add column if missing.
+  await sql`ALTER TABLE games ADD COLUMN IF NOT EXISTS external_game_id TEXT`;
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS games_external_game_id_uidx
+    ON games (external_game_id)
+    WHERE external_game_id IS NOT NULL
   `;
   await sql`
     CREATE TABLE IF NOT EXISTS predictions (
@@ -410,6 +424,127 @@ export async function listGames(): Promise<Game[]> {
   const sql = await ensureDb();
   const rows = await sql`SELECT * FROM games ORDER BY kickoff_at ASC, id ASC`;
   return rows.map((row) => mapGame(row as Record<string, unknown>));
+}
+
+export async function updateGameSchedule(
+  gameId: number,
+  input: {
+    round_label: string;
+    away_team: string;
+    home_team: string;
+    kickoff_at: string;
+  },
+): Promise<Game> {
+  const sql = await ensureDb();
+  const round_label = input.round_label.trim();
+  const away_team = input.away_team.trim();
+  const home_team = input.home_team.trim();
+  if (!round_label || !away_team || !home_team) {
+    throw new Error("Round, away team, and home team are required.");
+  }
+  if (round_label.length > 40 || away_team.length > 60 || home_team.length > 60) {
+    throw new Error("Schedule fields are too long.");
+  }
+  const kickoff = new Date(input.kickoff_at);
+  if (Number.isNaN(kickoff.getTime())) {
+    throw new Error("Invalid kickoff time.");
+  }
+
+  const updated = await sql`
+    UPDATE games
+    SET
+      round_label = ${round_label},
+      away_team = ${away_team},
+      home_team = ${home_team},
+      kickoff_at = ${kickoff.toISOString()}::timestamptz
+    WHERE id = ${gameId}
+    RETURNING *
+  `;
+  if (!updated[0]) throw new Error("Game not found.");
+  return mapGame(updated[0] as Record<string, unknown>);
+}
+
+/**
+ * Upsert 2026-season playoff rows from nflverse. Never writes scores.
+ * When playoff rows exist, removes placeholder rows (no external_game_id)
+ * that have no predictions.
+ */
+export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
+  const sql = await ensureDb();
+  const { playoffRows } = await fetchNflversePlayoffSchedule(PLAYOFF_SEASON);
+
+  if (playoffRows.length === 0) {
+    return {
+      playoffRowsFound: 0,
+      upserted: 0,
+      placeholdersRemoved: 0,
+      placeholdersKeptWithPredictions: 0,
+      message: `No ${PLAYOFF_SEASON}-season playoff rows in nflverse yet — placeholders kept.`,
+    };
+  }
+
+  let upserted = 0;
+  for (const row of playoffRows) {
+    const existing = await sql`
+      SELECT id FROM games WHERE external_game_id = ${row.external_game_id} LIMIT 1
+    `;
+    if (existing[0]) {
+      await sql`
+        UPDATE games
+        SET
+          round_label = ${row.round_label},
+          away_team = ${row.away_team},
+          home_team = ${row.home_team},
+          kickoff_at = ${row.kickoff_at}::timestamptz
+        WHERE external_game_id = ${row.external_game_id}
+      `;
+    } else {
+      await sql`
+        INSERT INTO games (round_label, away_team, home_team, kickoff_at, external_game_id)
+        VALUES (
+          ${row.round_label},
+          ${row.away_team},
+          ${row.home_team},
+          ${row.kickoff_at}::timestamptz,
+          ${row.external_game_id}
+        )
+      `;
+    }
+    upserted += 1;
+  }
+
+  const placeholderRows = await sql`
+    SELECT g.id
+    FROM games g
+    WHERE g.external_game_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM predictions p WHERE p.game_id = g.id)
+  `;
+  let placeholdersRemoved = 0;
+  for (const row of placeholderRows) {
+    await sql`DELETE FROM games WHERE id = ${Number(row.id)}`;
+    placeholdersRemoved += 1;
+  }
+
+  const keptRows = await sql`
+    SELECT COUNT(*)::int AS c
+    FROM games g
+    WHERE g.external_game_id IS NULL
+      AND EXISTS (SELECT 1 FROM predictions p WHERE p.game_id = g.id)
+  `;
+  const placeholdersKeptWithPredictions = Number(keptRows[0]?.c ?? 0);
+
+  const keptNote =
+    placeholdersKeptWithPredictions > 0
+      ? ` Left ${placeholdersKeptWithPredictions} placeholder(s) that already have predictions.`
+      : "";
+
+  return {
+    playoffRowsFound: playoffRows.length,
+    upserted,
+    placeholdersRemoved,
+    placeholdersKeptWithPredictions,
+    message: `Synced ${upserted} playoff game(s) from nflverse; removed ${placeholdersRemoved} unused placeholder(s).${keptNote}`,
+  };
 }
 
 export async function getLeaderboard(): Promise<LeaderboardRow[]> {
