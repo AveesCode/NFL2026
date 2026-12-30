@@ -12,10 +12,10 @@ export function AdminSyncForm() {
     <form action={formAction} className="admin-score-form sync-panel">
       <h2 className="sync-panel__title">Schedule &amp; scores sync (nflverse)</h2>
       <p className="hint">
-        Pulls 2026-season playoff matchups and kickoffs when nflverse publishes them. When a game is
-        finished in the feed, empty final scores are auto-filled. Admin-entered scores are left alone
-        (clear a result, then sync again to pull from the feed). Until playoff rows exist,
-        placeholders are kept.
+        Pulls 2026-season playoff matchups and kickoffs when nflverse publishes them. Finished games
+        auto-fill empty finals. Admin-entered scores are left alone (clear a result, then sync to
+        re-pull). Removes any placeholder games that are not linked to nflverse — including when the
+        feed still has no 2026 playoff rows yet.
       </p>
       <label className="pin-field">
         Admin PIN

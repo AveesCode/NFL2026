@@ -69,105 +69,18 @@ function mapPrediction(row: Record<string, unknown>): Prediction {
   };
 }
 
-async function seedGames(sql: Sql) {
-  const countRows = await sql`SELECT COUNT(*)::int AS c FROM games`;
-  if (Number(countRows[0]?.c) > 0) return;
-
-  const now = Date.now();
-  const hour = 60 * 60 * 1000;
-  const day = 24 * hour;
-
-  const rows: Array<{
-    round_label: string;
-    away_team: string;
-    home_team: string;
-    kickoff_at: string;
-    away_score: number | null;
-    home_score: number | null;
-  }> = [
-    {
-      round_label: "Wild Card",
-      away_team: "AFC #7 Seed",
-      home_team: "AFC #2 Seed",
-      kickoff_at: new Date(now - 2 * day).toISOString(),
-      away_score: 17,
-      home_score: 24,
-    },
-    {
-      round_label: "Wild Card",
-      away_team: "NFC #6 Seed",
-      home_team: "NFC #3 Seed",
-      kickoff_at: new Date(now - day).toISOString(),
-      away_score: 28,
-      home_score: 21,
-    },
-    {
-      round_label: "Wild Card",
-      away_team: "AFC #6 Seed",
-      home_team: "AFC #3 Seed",
-      kickoff_at: new Date(now + 2 * day).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-    {
-      round_label: "Wild Card",
-      away_team: "NFC #7 Seed",
-      home_team: "NFC #2 Seed",
-      kickoff_at: new Date(now + 2 * day + 4 * hour).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-    {
-      round_label: "Divisional",
-      away_team: "AFC Winner WC",
-      home_team: "AFC #1 Seed",
-      kickoff_at: new Date(now + 9 * day).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-    {
-      round_label: "Divisional",
-      away_team: "NFC Winner WC",
-      home_team: "NFC #1 Seed",
-      kickoff_at: new Date(now + 9 * day + 4 * hour).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-    {
-      round_label: "Conference",
-      away_team: "AFC Divisional Winner",
-      home_team: "AFC Remaining",
-      kickoff_at: new Date(now + 16 * day).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-    {
-      round_label: "Conference",
-      away_team: "NFC Divisional Winner",
-      home_team: "NFC Remaining",
-      kickoff_at: new Date(now + 16 * day + 4 * hour).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-    {
-      round_label: "Super Bowl",
-      away_team: "AFC Champion",
-      home_team: "NFC Champion",
-      kickoff_at: new Date(now + 30 * day).toISOString(),
-      away_score: null,
-      home_score: null,
-    },
-  ];
-
-  for (const row of rows) {
-    await sql`
-      INSERT INTO games (round_label, away_team, home_team, kickoff_at, away_score, home_score)
-      VALUES (
-        ${row.round_label}, ${row.away_team}, ${row.home_team}, ${row.kickoff_at}::timestamptz,
-        ${row.away_score}, ${row.home_score}
-      )
-    `;
-  }
+/** Delete demo/manual rows that were never linked to nflverse (and their predictions). */
+async function removePlaceholderGames(sql: Sql): Promise<number> {
+  const ids = await sql`
+    SELECT id FROM games WHERE external_game_id IS NULL
+  `;
+  if (ids.length === 0) return 0;
+  await sql`
+    DELETE FROM predictions
+    WHERE game_id IN (SELECT id FROM games WHERE external_game_id IS NULL)
+  `;
+  await sql`DELETE FROM games WHERE external_game_id IS NULL`;
+  return ids.length;
 }
 
 async function migrate(sql: Sql) {
@@ -219,8 +132,7 @@ async function migrate(sql: Sql) {
       UNIQUE (player_id, game_id)
     )
   `;
-
-  await seedGames(sql);
+  // No demo seed — schedule comes only from nflverse sync.
 }
 
 export async function ensureDb(): Promise<Sql> {
@@ -468,22 +380,25 @@ export async function updateGameSchedule(
  * Upsert 2026-season playoff rows from nflverse (matchups + kickoffs).
  * Auto-fills finals when the feed has both scores and the DB row still has
  * empty score columns (does not overwrite admin-entered scores).
- * When playoff rows exist, removes placeholder rows (no external_game_id)
- * that have no predictions.
+ * Always removes placeholder rows (`external_game_id` null), including any
+ * predictions on those rows — demo/wrong-season data should not linger.
  */
 export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
   const sql = await ensureDb();
   const { playoffRows } = await fetchNflversePlayoffSchedule(PLAYOFF_SEASON);
 
   if (playoffRows.length === 0) {
+    const placeholdersRemoved = await removePlaceholderGames(sql);
     return {
       playoffRowsFound: 0,
       upserted: 0,
       scoresFilled: 0,
       scoresSkippedManual: 0,
-      placeholdersRemoved: 0,
-      placeholdersKeptWithPredictions: 0,
-      message: `No ${PLAYOFF_SEASON}-season playoff rows in nflverse yet — placeholders kept.`,
+      placeholdersRemoved,
+      message:
+        placeholdersRemoved > 0
+          ? `No ${PLAYOFF_SEASON}-season playoff rows in nflverse yet — removed ${placeholdersRemoved} placeholder game(s). Schedule is empty until the bracket is published.`
+          : `No ${PLAYOFF_SEASON}-season playoff rows in nflverse yet — schedule empty until the bracket is published.`,
     };
   }
 
@@ -555,30 +470,7 @@ export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
     upserted += 1;
   }
 
-  const placeholderRows = await sql`
-    SELECT g.id
-    FROM games g
-    WHERE g.external_game_id IS NULL
-      AND NOT EXISTS (SELECT 1 FROM predictions p WHERE p.game_id = g.id)
-  `;
-  let placeholdersRemoved = 0;
-  for (const row of placeholderRows) {
-    await sql`DELETE FROM games WHERE id = ${Number(row.id)}`;
-    placeholdersRemoved += 1;
-  }
-
-  const keptRows = await sql`
-    SELECT COUNT(*)::int AS c
-    FROM games g
-    WHERE g.external_game_id IS NULL
-      AND EXISTS (SELECT 1 FROM predictions p WHERE p.game_id = g.id)
-  `;
-  const placeholdersKeptWithPredictions = Number(keptRows[0]?.c ?? 0);
-
-  const keptNote =
-    placeholdersKeptWithPredictions > 0
-      ? ` Left ${placeholdersKeptWithPredictions} placeholder(s) that already have predictions.`
-      : "";
+  const placeholdersRemoved = await removePlaceholderGames(sql);
   const scoreNote =
     scoresSkippedManual > 0
       ? ` Skipped ${scoresSkippedManual} final(s) already set in admin.`
@@ -590,8 +482,7 @@ export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
     scoresFilled,
     scoresSkippedManual,
     placeholdersRemoved,
-    placeholdersKeptWithPredictions,
-    message: `Synced ${upserted} playoff game(s); auto-filled ${scoresFilled} final score(s); removed ${placeholdersRemoved} unused placeholder(s).${scoreNote}${keptNote}`,
+    message: `Synced ${upserted} playoff game(s); auto-filled ${scoresFilled} final score(s); removed ${placeholdersRemoved} placeholder game(s).${scoreNote}`,
   };
 }
 
