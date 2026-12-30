@@ -13,9 +13,9 @@ export default async function AdminPage() {
     <section className="panel">
       <h1>Admin — schedule &amp; scores</h1>
       <p className="lede">
-        Sync playoff matchups from nflverse when available, edit placeholders by hand, then enter
-        final scores after games finish. Default PIN is <code>nfl2026</code> (override with{" "}
-        <code>ADMIN_PIN</code>). Clearing a result removes points until you set scores again.
+        Sync playoff matchups and finished scores from nflverse, edit placeholders by hand, or
+        override finals if needed. Default PIN is <code>nfl2026</code> (override with{" "}
+        <code>ADMIN_PIN</code>). Clearing a result removes points until sync or you set scores again.
       </p>
 
       <AdminSyncForm />

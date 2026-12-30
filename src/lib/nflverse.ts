@@ -1,4 +1,4 @@
-/** nflverse schedule fetch + mapping. Scores are intentionally ignored (admin-only). */
+/** nflverse schedule fetch + mapping (matchups, kickoffs, and finals when present). */
 
 export const NFLVERSE_GAMES_CSV_URL =
   "https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv";
@@ -18,6 +18,9 @@ export type NflversePlayoffRow = {
   away_team: string;
   home_team: string;
   kickoff_at: string;
+  /** Both set only when the feed has definitive finals; otherwise null. */
+  away_score: number | null;
+  home_score: number | null;
 };
 
 export type ParseCsvResult = {
@@ -59,6 +62,26 @@ export function easternKickoffToUtcIso(gameday: string, gametime: string): strin
   }
 
   return new Date(utcMs).toISOString();
+}
+
+/** Return both scores only when the feed has two definitive integers (finished game). */
+export function parseFinalScores(
+  awayRaw: string | undefined,
+  homeRaw: string | undefined,
+): { away: number; home: number } | null {
+  const away = parseScoreCell(awayRaw);
+  const home = parseScoreCell(homeRaw);
+  if (away === null || home === null) return null;
+  return { away, home };
+}
+
+function parseScoreCell(raw: string | undefined): number | null {
+  const text = (raw ?? "").trim();
+  if (!text || text.toUpperCase() === "NA" || text.toUpperCase() === "NULL") return null;
+  if (!/^-?\d+$/.test(text)) return null;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 0 || n > 99) return null;
+  return n;
 }
 
 function parseCsvLine(line: string): string[] {
@@ -114,6 +137,8 @@ export function parseNflverseGamesCsv(
   const iGametime = idx("gametime");
   const iAway = idx("away_team");
   const iHome = idx("home_team");
+  const iAwayScore = idx("away_score");
+  const iHomeScore = idx("home_score");
 
   const playoffTypes = new Set(Object.keys(GAME_TYPE_TO_ROUND));
   const playoffRows: NflversePlayoffRow[] = [];
@@ -130,12 +155,15 @@ export function parseNflverseGamesCsv(
 
     const gameday = cells[iGameday]?.trim();
     const gametime = cells[iGametime]?.trim() || "13:00";
+    const scores = parseFinalScores(cells[iAwayScore], cells[iHomeScore]);
     playoffRows.push({
       external_game_id: cells[iGameId].trim(),
       round_label: GAME_TYPE_TO_ROUND[gameType],
       away_team: cells[iAway].trim(),
       home_team: cells[iHome].trim(),
       kickoff_at: easternKickoffToUtcIso(gameday, gametime),
+      away_score: scores?.away ?? null,
+      home_score: scores?.home ?? null,
     });
   }
 
