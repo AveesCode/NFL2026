@@ -10,7 +10,8 @@ export default async function JoinPage() {
     <section className="panel">
       <h1>Join</h1>
       <p className="lede">
-        Pick a display name and a team. If your team already exists, you&apos;ll be added to it.
+        Register with your work email (we verify ownership), pick a display name and team, then get
+        a 6-digit login PIN. Already registered? Log in with email + PIN.
       </p>
       <JoinForm />
     </section>

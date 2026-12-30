@@ -8,31 +8,203 @@ import {
   getSessionPlayer,
   setSessionCookie,
 } from "@/lib/auth";
+import { sendOtpEmail, sendPinEmail } from "@/lib/email";
 import {
+  adminDeletePlayer,
+  adminUpdatePlayerTeam,
   clearGameResult,
-  joinChallenge,
+  findPlayerByEmail,
+  registerVerifiedPlayer,
+  rotatePlayerSession,
   setGameResult,
   syncScheduleFromNflverse,
   updateGameSchedule,
+  updatePlayerPinHash,
   upsertPrediction,
+  countRecentRateEvents,
+  recordRateEvent,
 } from "@/lib/db";
 import { easternKickoffToUtcIso } from "@/lib/nflverse";
+import { isValidEmail, normalizeEmail, startEmailOtp, verifyEmailOtp } from "@/lib/otp";
+import { generatePin, hashPin, isValidPinFormat, verifyPin } from "@/lib/pin";
 
-export type ActionState = { ok: boolean; error?: string; message?: string };
+export type ActionState = {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  pin?: string;
+  step?: "otp" | "done";
+  email?: string;
+};
 
-export async function joinAction(
+const LOGIN_FAIL_LIMIT = 5;
+const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
+
+export async function registerStartAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const displayName = String(formData.get("displayName") ?? "");
-  const teamName = String(formData.get("teamName") ?? "");
+  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  const displayName = String(formData.get("displayName") ?? "").trim();
+  const teamName = String(formData.get("teamName") ?? "").trim();
+
+  if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
+  if (!displayName || !teamName) {
+    return { ok: false, error: "Name and team are required." };
+  }
+  if (displayName.length > 60 || teamName.length > 60) {
+    return { ok: false, error: "Name or team is too long." };
+  }
+
   try {
-    const player = await joinChallenge(displayName, teamName);
-    await setSessionCookie(player.session_token);
+    const existing = await findPlayerByEmail(email);
+    if (existing?.pin_hash) {
+      return { ok: false, error: "That email is already registered. Log in with your PIN." };
+    }
+
+    const code = await startEmailOtp({
+      destination: email,
+      purpose: "register",
+      meta: { displayName, teamName },
+    });
+    await sendOtpEmail(email, code, "register");
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Join failed." };
+    return { ok: false, error: e instanceof Error ? e.message : "Could not send code." };
+  }
+
+  return { ok: true, step: "otp", email, message: "Check your email for a 6-digit code." };
+}
+
+export async function registerVerifyAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  const code = String(formData.get("code") ?? "");
+
+  try {
+    const { meta } = await verifyEmailOtp({ destination: email, purpose: "register", code });
+    const displayName = meta?.displayName?.trim() ?? "";
+    const teamName = meta?.teamName?.trim() ?? "";
+    if (!displayName || !teamName) {
+      return { ok: false, error: "Registration data expired. Start again." };
+    }
+
+    const pin = generatePin();
+    const pinHash = await hashPin(pin);
+    const player = await registerVerifiedPlayer({
+      email,
+      displayName,
+      teamName,
+      pinHash,
+    });
+    await setSessionCookie(player.session_token);
+    try {
+      await sendPinEmail(email, pin, "new");
+    } catch {
+      // PIN is still shown once in the UI if email delivery fails.
+    }
+    return {
+      ok: true,
+      step: "done",
+      pin,
+      email,
+      message: "Registered. Save your PIN — it was also emailed to you.",
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Verification failed." };
+  }
+}
+
+export async function loginAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  const pin = String(formData.get("pin") ?? "").trim();
+
+  if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
+  if (!isValidPinFormat(pin)) return { ok: false, error: "PIN must be 6 digits." };
+
+  const failKey = `login-fail:${email}`;
+  try {
+    const fails = await countRecentRateEvents(failKey, LOGIN_FAIL_WINDOW_MS);
+    if (fails >= LOGIN_FAIL_LIMIT) {
+      return { ok: false, error: "Too many failed logins. Try again in 15 minutes or reset your PIN." };
+    }
+
+    const player = await findPlayerByEmail(email);
+    if (!player?.pin_hash) {
+      await recordRateEvent(failKey);
+      return { ok: false, error: "No account with that email. Register first." };
+    }
+
+    const ok = await verifyPin(pin, player.pin_hash);
+    if (!ok) {
+      await recordRateEvent(failKey);
+      return { ok: false, error: "Incorrect PIN." };
+    }
+
+    const token = await rotatePlayerSession(player.id);
+    await setSessionCookie(token);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Login failed." };
   }
   redirect("/games");
+}
+
+export async function resetPinStartAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
+
+  try {
+    const player = await findPlayerByEmail(email);
+    if (!player?.pin_hash) {
+      return { ok: false, error: "No account with that email." };
+    }
+    const code = await startEmailOtp({ destination: email, purpose: "reset" });
+    await sendOtpEmail(email, code, "reset");
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Could not send code." };
+  }
+  return { ok: true, step: "otp", email, message: "Check your email for a 6-digit code." };
+}
+
+export async function resetPinVerifyAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  const code = String(formData.get("code") ?? "");
+
+  try {
+    await verifyEmailOtp({ destination: email, purpose: "reset", code });
+    const player = await findPlayerByEmail(email);
+    if (!player) return { ok: false, error: "No account with that email." };
+
+    const pin = generatePin();
+    const pinHash = await hashPin(pin);
+    await updatePlayerPinHash(player.id, pinHash);
+    const token = await rotatePlayerSession(player.id);
+    await setSessionCookie(token);
+    try {
+      await sendPinEmail(email, pin, "reset");
+    } catch {
+      // Still show PIN once.
+    }
+    return {
+      ok: true,
+      step: "done",
+      pin,
+      email,
+      message: "PIN reset. Save your new PIN — it was also emailed to you.",
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Reset failed." };
+  }
 }
 
 export async function leaveAction() {
@@ -135,4 +307,54 @@ export async function adminUpdateScheduleAction(
   revalidatePath("/leaderboard");
   revalidatePath("/admin");
   return { ok: true };
+}
+
+export async function adminUpdatePlayerTeamAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const pin = String(formData.get("pin") ?? "");
+  if (!checkAdminPin(pin)) return { ok: false, error: "Invalid admin PIN." };
+
+  const playerId = Number(formData.get("playerId"));
+  const teamName = String(formData.get("teamName") ?? "").trim();
+  if (!Number.isFinite(playerId) || playerId <= 0) {
+    return { ok: false, error: "Invalid player." };
+  }
+  if (!teamName) return { ok: false, error: "Team name is required." };
+
+  try {
+    await adminUpdatePlayerTeam(playerId, teamName);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Update failed." };
+  }
+
+  revalidatePath("/admin");
+  revalidatePath("/leaderboard");
+  revalidatePath("/games");
+  return { ok: true, message: "Team updated." };
+}
+
+export async function adminDeletePlayerAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const pin = String(formData.get("pin") ?? "");
+  if (!checkAdminPin(pin)) return { ok: false, error: "Invalid admin PIN." };
+
+  const playerId = Number(formData.get("playerId"));
+  if (!Number.isFinite(playerId) || playerId <= 0) {
+    return { ok: false, error: "Invalid player." };
+  }
+
+  try {
+    await adminDeletePlayer(playerId);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Delete failed." };
+  }
+
+  revalidatePath("/admin");
+  revalidatePath("/leaderboard");
+  revalidatePath("/games");
+  return { ok: true, message: "Participant deleted." };
 }

@@ -31,7 +31,8 @@ export default async function HomePage() {
       <ul className="rules">
         <li>
           <strong>Teams &amp; players</strong>
-          Enter your name and a team name. Anyone using the same team name groups together on the board.
+          Register with email (verified), pick a display name and free-form team, then keep your
+          6-digit login PIN. Same team name groups coworkers on the board.
         </li>
         <li>
           <strong>Lock at kickoff</strong>
