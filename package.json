@@ -7,17 +7,16 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint src --max-warnings 0",
-    "db:reset": "rm -f data/challenge.db && echo 'DB will reseed on next request'"
+    "db:reset": "echo 'Reset by dropping tables in your Postgres console, or create a fresh Neon database.'"
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
+    "@neondatabase/serverless": "^1.2.2",
     "next": "^16.5.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
-    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
