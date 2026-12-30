@@ -1,0 +1,42 @@
+import type { Metadata } from "next";
+import { Barlow_Condensed, Source_Sans_3 } from "next/font/google";
+import { Nav } from "@/components/Nav";
+import { getSessionPlayer } from "@/lib/auth";
+import "./globals.css";
+
+const display = Barlow_Condensed({
+  subsets: ["latin"],
+  weight: ["600", "700", "800"],
+  variable: "--font-display",
+});
+
+const body = Source_Sans_3({
+  subsets: ["latin"],
+  weight: ["400", "600", "700"],
+  variable: "--font-body",
+});
+
+export const metadata: Metadata = {
+  title: "NFL 2026 Prediction Challenge",
+  description:
+    "Join a team, pick playoff scores, lock at kickoff, and climb the leaderboard — 5 points for exact winner + score.",
+};
+
+export default async function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  const player = await getSessionPlayer();
+
+  return (
+    <html lang="en">
+      <body className={`${display.variable} ${body.variable} antialiased`}>
+        <div className="shell">
+          <Nav playerName={player?.display_name} teamName={player?.team_name} />
+          <main>{children}</main>
+        </div>
+      </body>
+    </html>
+  );
+}
