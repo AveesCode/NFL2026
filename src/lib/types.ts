@@ -28,6 +28,8 @@ export type Game = {
 export type ScheduleSyncResult = {
   playoffRowsFound: number;
   upserted: number;
+  scoresFilled: number;
+  scoresSkippedManual: number;
   placeholdersRemoved: number;
   placeholdersKeptWithPredictions: number;
   message: string;

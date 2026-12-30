@@ -39,10 +39,10 @@ Open [http://localhost:3000](http://localhost:3000).
 
 1. **Join** with your name and a team name
 2. **Games** — enter away/home scores; locked games cannot be edited
-3. **Admin** — sync schedule from nflverse and/or edit matchups; enter final scores (scores are never auto-filled)
+3. **Admin** — sync schedule & scores from nflverse and/or edit matchups; override finals if needed
 4. **Leaderboard** — ranked by points (5 per exact hit)
 
-Seeded schedule uses placeholder 2026-season playoff slots (relative kickoff times on first DB init). Target games are **Jan–Feb 2027**. When nflverse publishes playoff rows for `season=2026`, use **Admin → Sync schedule now** (or the daily cron) to upsert matchups/kickoffs.
+Seeded schedule uses placeholder 2026-season playoff slots (relative kickoff times on first DB init). Target games are **Jan–Feb 2027**. When nflverse publishes playoff rows for `season=2026`, use **Admin → Sync schedule & scores** (or the daily cron) to upsert matchups/kickoffs and auto-fill finished scores when the DB still has empty score columns.
 
 ## Deploy on Vercel
 
@@ -54,9 +54,9 @@ See the checklist: ask your Project for `docs/vercel-deploy.md`, or follow:
 4. Set `CRON_SECRET` to a long random string (enables daily schedule sync at 15:00 UTC)
 5. Deploy — URL will be like `https://nfl2026-<team>.vercel.app` (or your custom domain)
 
-### Schedule sync in production
+### Schedule & score sync in production
 
-- **Admin UI:** open `/admin`, enter `ADMIN_PIN`, click **Sync schedule now**.
+- **Admin UI:** open `/admin`, enter `ADMIN_PIN`, click **Sync schedule & scores**.
 - **Cron:** Vercel Cron hits `GET /api/cron/sync-schedule` daily (`0 15 * * *` UTC) with `Authorization: Bearer $CRON_SECRET`.
 - **Manual curl:**
 
@@ -65,7 +65,7 @@ curl -X POST "https://nfl-2026-omega.vercel.app/api/cron/sync-schedule" \
   -H "Authorization: Bearer $CRON_SECRET"
 ```
 
-Until nflverse has 2026 playoff rows, sync is a no-op and placeholders remain. Final scores stay admin-only.
+Until nflverse has 2026 playoff rows, sync is a no-op and placeholders remain. **Finished** games (both scores present in the feed) auto-fill when DB scores are empty. In-progress / not-yet-played games leave scores null. Admin overrides are preserved; clear a result then sync to re-pull from the feed.
 
 ## Data attribution
 

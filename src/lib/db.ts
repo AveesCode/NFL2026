@@ -465,7 +465,9 @@ export async function updateGameSchedule(
 }
 
 /**
- * Upsert 2026-season playoff rows from nflverse. Never writes scores.
+ * Upsert 2026-season playoff rows from nflverse (matchups + kickoffs).
+ * Auto-fills finals when the feed has both scores and the DB row still has
+ * empty score columns (does not overwrite admin-entered scores).
  * When playoff rows exist, removes placeholder rows (no external_game_id)
  * that have no predictions.
  */
@@ -477,6 +479,8 @@ export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
     return {
       playoffRowsFound: 0,
       upserted: 0,
+      scoresFilled: 0,
+      scoresSkippedManual: 0,
       placeholdersRemoved: 0,
       placeholdersKeptWithPredictions: 0,
       message: `No ${PLAYOFF_SEASON}-season playoff rows in nflverse yet — placeholders kept.`,
@@ -484,11 +488,30 @@ export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
   }
 
   let upserted = 0;
+  let scoresFilled = 0;
+  let scoresSkippedManual = 0;
+
   for (const row of playoffRows) {
+    const feedHasFinal =
+      row.away_score !== null &&
+      row.home_score !== null &&
+      Number.isInteger(row.away_score) &&
+      Number.isInteger(row.home_score);
+
     const existing = await sql`
-      SELECT id FROM games WHERE external_game_id = ${row.external_game_id} LIMIT 1
+      SELECT id, away_score, home_score
+      FROM games
+      WHERE external_game_id = ${row.external_game_id}
+      LIMIT 1
     `;
+
     if (existing[0]) {
+      const dbAway = existing[0].away_score;
+      const dbHome = existing[0].home_score;
+      const dbEmpty =
+        (dbAway === null || dbAway === undefined) &&
+        (dbHome === null || dbHome === undefined);
+
       await sql`
         UPDATE games
         SET
@@ -498,17 +521,36 @@ export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
           kickoff_at = ${row.kickoff_at}::timestamptz
         WHERE external_game_id = ${row.external_game_id}
       `;
+
+      if (feedHasFinal && dbEmpty) {
+        await sql`
+          UPDATE games
+          SET away_score = ${row.away_score}, home_score = ${row.home_score}
+          WHERE external_game_id = ${row.external_game_id}
+            AND away_score IS NULL
+            AND home_score IS NULL
+        `;
+        scoresFilled += 1;
+      } else if (feedHasFinal && !dbEmpty) {
+        scoresSkippedManual += 1;
+      }
     } else {
       await sql`
-        INSERT INTO games (round_label, away_team, home_team, kickoff_at, external_game_id)
+        INSERT INTO games (
+          round_label, away_team, home_team, kickoff_at, external_game_id,
+          away_score, home_score
+        )
         VALUES (
           ${row.round_label},
           ${row.away_team},
           ${row.home_team},
           ${row.kickoff_at}::timestamptz,
-          ${row.external_game_id}
+          ${row.external_game_id},
+          ${feedHasFinal ? row.away_score : null},
+          ${feedHasFinal ? row.home_score : null}
         )
       `;
+      if (feedHasFinal) scoresFilled += 1;
     }
     upserted += 1;
   }
@@ -537,13 +579,19 @@ export async function syncScheduleFromNflverse(): Promise<ScheduleSyncResult> {
     placeholdersKeptWithPredictions > 0
       ? ` Left ${placeholdersKeptWithPredictions} placeholder(s) that already have predictions.`
       : "";
+  const scoreNote =
+    scoresSkippedManual > 0
+      ? ` Skipped ${scoresSkippedManual} final(s) already set in admin.`
+      : "";
 
   return {
     playoffRowsFound: playoffRows.length,
     upserted,
+    scoresFilled,
+    scoresSkippedManual,
     placeholdersRemoved,
     placeholdersKeptWithPredictions,
-    message: `Synced ${upserted} playoff game(s) from nflverse; removed ${placeholdersRemoved} unused placeholder(s).${keptNote}`,
+    message: `Synced ${upserted} playoff game(s); auto-filled ${scoresFilled} final score(s); removed ${placeholdersRemoved} unused placeholder(s).${scoreNote}${keptNote}`,
   };
 }
 
