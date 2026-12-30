@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export default async function GamesPage() {
   const player = await getSessionPlayer();
-  const games = listGamesWithPredictions(player?.id ?? null);
+  const games = await listGamesWithPredictions(player?.id ?? null);
 
   return (
     <section className="panel">

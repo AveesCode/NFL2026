@@ -5,7 +5,7 @@ import { formatKickoff } from "@/lib/format";
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const games = listGames();
+  const games = await listGames();
 
   return (
     <section className="panel">

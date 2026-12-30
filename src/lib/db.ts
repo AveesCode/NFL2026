@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import fs from "node:fs";
-import path from "node:path";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { randomUUID } from "node:crypto";
 import { isLocked, scorePrediction } from "./scoring";
 import type {
@@ -12,10 +10,21 @@ import type {
   Prediction,
 } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "challenge.db");
+type Sql = NeonQueryFunction<false, false>;
 
-let dbInstance: Database.Database | null = null;
+let sqlInstance: Sql | null = null;
+let schemaReady: Promise<void> | null = null;
+
+function getSql(): Sql {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "DATABASE_URL is not set. Add a Postgres connection string (Neon / Vercel Postgres) to .env.local or Vercel env vars.",
+    );
+  }
+  if (!sqlInstance) sqlInstance = neon(url);
+  return sqlInstance;
+}
 
 function slugify(name: string): string {
   return name
@@ -26,12 +35,38 @@ function slugify(name: string): string {
     .slice(0, 48);
 }
 
-function seedGames(db: Database.Database) {
-  const count = db.prepare("SELECT COUNT(*) AS c FROM games").get() as { c: number };
-  if (count.c > 0) return;
+function asIso(value: string | Date): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
 
-  // Placeholder 2026 playoff slate — replace when real bracket is known.
-  // Mix of locked (past kickoff) and open (future) for local demos.
+function mapGame(row: Record<string, unknown>): Game {
+  return {
+    id: Number(row.id),
+    round_label: String(row.round_label),
+    away_team: String(row.away_team),
+    home_team: String(row.home_team),
+    kickoff_at: asIso(row.kickoff_at as string | Date),
+    away_score: row.away_score === null || row.away_score === undefined ? null : Number(row.away_score),
+    home_score: row.home_score === null || row.home_score === undefined ? null : Number(row.home_score),
+    created_at: asIso(row.created_at as string | Date),
+  };
+}
+
+function mapPrediction(row: Record<string, unknown>): Prediction {
+  return {
+    id: Number(row.id),
+    player_id: Number(row.player_id),
+    game_id: Number(row.game_id),
+    away_score: Number(row.away_score),
+    home_score: Number(row.home_score),
+    updated_at: asIso(row.updated_at as string | Date),
+  };
+}
+
+async function seedGames(sql: Sql) {
+  const countRows = await sql`SELECT COUNT(*)::int AS c FROM games`;
+  if (Number(countRows[0]?.c) > 0) return;
+
   const now = Date.now();
   const hour = 60 * 60 * 1000;
   const day = 24 * hour;
@@ -118,85 +153,102 @@ function seedGames(db: Database.Database) {
     },
   ];
 
-  const insert = db.prepare(
-    `INSERT INTO games (round_label, away_team, home_team, kickoff_at, away_score, home_score)
-     VALUES (@round_label, @away_team, @home_team, @kickoff_at, @away_score, @home_score)`,
-  );
-
-  const tx = db.transaction(() => {
-    for (const row of rows) insert.run(row);
-  });
-  tx();
+  for (const row of rows) {
+    await sql`
+      INSERT INTO games (round_label, away_team, home_team, kickoff_at, away_score, home_score)
+      VALUES (
+        ${row.round_label}, ${row.away_team}, ${row.home_team}, ${row.kickoff_at}::timestamptz,
+        ${row.away_score}, ${row.home_score}
+      )
+    `;
+  }
 }
 
-function migrate(db: Database.Database) {
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-
+async function migrate(sql: Sql) {
+  await sql`
     CREATE TABLE IF NOT EXISTS teams (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       name TEXT NOT NULL UNIQUE,
       slug TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
     CREATE TABLE IF NOT EXISTS players (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       display_name TEXT NOT NULL,
       team_id INTEGER NOT NULL REFERENCES teams(id),
       session_token TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
     CREATE TABLE IF NOT EXISTS games (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       round_label TEXT NOT NULL,
       away_team TEXT NOT NULL,
       home_team TEXT NOT NULL,
-      kickoff_at TEXT NOT NULL,
+      kickoff_at TIMESTAMPTZ NOT NULL,
       away_score INTEGER,
       home_score INTEGER,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
     CREATE TABLE IF NOT EXISTS predictions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       player_id INTEGER NOT NULL REFERENCES players(id),
       game_id INTEGER NOT NULL REFERENCES games(id),
       away_score INTEGER NOT NULL,
       home_score INTEGER NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      UNIQUE(player_id, game_id)
-    );
-  `);
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (player_id, game_id)
+    )
+  `;
 
-  seedGames(db);
+  await seedGames(sql);
 }
 
-export function getDb(): Database.Database {
-  if (dbInstance) return dbInstance;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  dbInstance = new Database(DB_PATH);
-  dbInstance.pragma("journal_mode = WAL");
-  migrate(dbInstance);
-  return dbInstance;
+export async function ensureDb(): Promise<Sql> {
+  const sql = getSql();
+  if (!schemaReady) {
+    schemaReady = migrate(sql).catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  await schemaReady;
+  return sql;
 }
 
-export function findPlayerByToken(token: string): (Player & { team_name: string }) | null {
-  const db = getDb();
-  return (
-    (db
-      .prepare(
-        `SELECT p.*, t.name AS team_name
-         FROM players p JOIN teams t ON t.id = p.team_id
-         WHERE p.session_token = ?`,
-      )
-      .get(token) as (Player & { team_name: string }) | undefined) ?? null
-  );
+export async function findPlayerByToken(
+  token: string,
+): Promise<(Player & { team_name: string }) | null> {
+  const sql = await ensureDb();
+  const rows = await sql`
+    SELECT p.id, p.display_name, p.team_id, p.session_token, p.created_at, t.name AS team_name
+    FROM players p
+    JOIN teams t ON t.id = p.team_id
+    WHERE p.session_token = ${token}
+    LIMIT 1
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    display_name: String(row.display_name),
+    team_id: Number(row.team_id),
+    session_token: String(row.session_token),
+    created_at: asIso(row.created_at as string | Date),
+    team_name: String(row.team_name),
+  };
 }
 
-export function joinChallenge(displayName: string, teamName: string): Player & { team_name: string } {
-  const db = getDb();
+export async function joinChallenge(
+  displayName: string,
+  teamName: string,
+): Promise<Player & { team_name: string }> {
+  const sql = await ensureDb();
   const name = displayName.trim();
   const team = teamName.trim();
   if (!name || !team) throw new Error("Name and team are required.");
@@ -205,52 +257,74 @@ export function joinChallenge(displayName: string, teamName: string): Player & {
 
   const baseSlug = slugify(team) || "team";
   let slug = baseSlug;
-  let existing = db.prepare("SELECT * FROM teams WHERE slug = ? OR name = ? COLLATE NOCASE").get(
-    slug,
-    team,
-  ) as ChallengeTeam | undefined;
+
+  let existingRows = await sql`
+    SELECT id, name, slug, created_at FROM teams
+    WHERE slug = ${slug} OR LOWER(name) = LOWER(${team})
+    LIMIT 1
+  `;
+  let existing = existingRows[0] as ChallengeTeam | undefined;
 
   if (!existing) {
     try {
-      const info = db
-        .prepare("INSERT INTO teams (name, slug) VALUES (?, ?)")
-        .run(team, slug);
-      existing = db.prepare("SELECT * FROM teams WHERE id = ?").get(info.lastInsertRowid) as ChallengeTeam;
+      const inserted = await sql`
+        INSERT INTO teams (name, slug)
+        VALUES (${team}, ${slug})
+        RETURNING id, name, slug, created_at
+      `;
+      existing = inserted[0] as ChallengeTeam;
     } catch {
-      // Race / name collision — resolve by case-insensitive name
-      existing = db
-        .prepare("SELECT * FROM teams WHERE name = ? COLLATE NOCASE")
-        .get(team) as ChallengeTeam | undefined;
+      existingRows = await sql`
+        SELECT id, name, slug, created_at FROM teams
+        WHERE LOWER(name) = LOWER(${team})
+        LIMIT 1
+      `;
+      existing = existingRows[0] as ChallengeTeam | undefined;
       if (!existing) {
         slug = `${baseSlug}-${randomUUID().slice(0, 6)}`;
-        const info = db.prepare("INSERT INTO teams (name, slug) VALUES (?, ?)").run(team, slug);
-        existing = db.prepare("SELECT * FROM teams WHERE id = ?").get(info.lastInsertRowid) as ChallengeTeam;
+        const inserted = await sql`
+          INSERT INTO teams (name, slug)
+          VALUES (${team}, ${slug})
+          RETURNING id, name, slug, created_at
+        `;
+        existing = inserted[0] as ChallengeTeam;
       }
     }
   }
 
-  const token = randomUUID();
-  db.prepare(
-    "INSERT INTO players (display_name, team_id, session_token) VALUES (?, ?, ?)",
-  ).run(name, existing.id, token);
+  if (!existing) throw new Error("Could not create or find team.");
 
-  return findPlayerByToken(token)!;
+  const token = randomUUID();
+  await sql`
+    INSERT INTO players (display_name, team_id, session_token)
+    VALUES (${name}, ${Number(existing.id)}, ${token})
+  `;
+
+  const player = await findPlayerByToken(token);
+  if (!player) throw new Error("Join succeeded but session lookup failed.");
+  return player;
 }
 
-export function listGamesWithPredictions(playerId: number | null): GameWithPrediction[] {
-  const db = getDb();
-  const games = db
-    .prepare("SELECT * FROM games ORDER BY kickoff_at ASC, id ASC")
-    .all() as Game[];
+export async function listGamesWithPredictions(
+  playerId: number | null,
+): Promise<GameWithPrediction[]> {
+  const sql = await ensureDb();
+  const gameRows = await sql`SELECT * FROM games ORDER BY kickoff_at ASC, id ASC`;
+  const games = gameRows.map((row) => mapGame(row as Record<string, unknown>));
 
-  const predStmt = db.prepare(
-    "SELECT * FROM predictions WHERE player_id = ? AND game_id = ?",
-  );
+  let predictionsByGame = new Map<number, Prediction>();
+  if (playerId != null) {
+    const predRows = await sql`SELECT * FROM predictions WHERE player_id = ${playerId}`;
+    predictionsByGame = new Map(
+      predRows.map((row) => {
+        const pred = mapPrediction(row as Record<string, unknown>);
+        return [pred.game_id, pred] as const;
+      }),
+    );
+  }
 
   return games.map((game) => {
-    const prediction = playerId
-      ? ((predStmt.get(playerId, game.id) as Prediction | undefined) ?? null)
-      : null;
+    const prediction = predictionsByGame.get(game.id) ?? null;
     const locked = isLocked(game.kickoff_at);
     const points_earned = prediction
       ? scorePrediction(
@@ -264,15 +338,16 @@ export function listGamesWithPredictions(playerId: number | null): GameWithPredi
   });
 }
 
-export function upsertPrediction(
+export async function upsertPrediction(
   playerId: number,
   gameId: number,
   awayScore: number,
   homeScore: number,
-): Prediction {
-  const db = getDb();
-  const game = db.prepare("SELECT * FROM games WHERE id = ?").get(gameId) as Game | undefined;
-  if (!game) throw new Error("Game not found.");
+): Promise<Prediction> {
+  const sql = await ensureDb();
+  const gameRows = await sql`SELECT * FROM games WHERE id = ${gameId} LIMIT 1`;
+  if (!gameRows[0]) throw new Error("Game not found.");
+  const game = mapGame(gameRows[0] as Record<string, unknown>);
   if (isLocked(game.kickoff_at)) throw new Error("This game is locked — kickoff has passed.");
   if (!Number.isInteger(awayScore) || !Number.isInteger(homeScore)) {
     throw new Error("Scores must be whole numbers.");
@@ -281,26 +356,27 @@ export function upsertPrediction(
     throw new Error("Scores must be between 0 and 99.");
   }
 
-  db.prepare(
-    `INSERT INTO predictions (player_id, game_id, away_score, home_score, updated_at)
-     VALUES (?, ?, ?, ?, datetime('now'))
-     ON CONFLICT(player_id, game_id) DO UPDATE SET
-       away_score = excluded.away_score,
-       home_score = excluded.home_score,
-       updated_at = datetime('now')`,
-  ).run(playerId, gameId, awayScore, homeScore);
+  await sql`
+    INSERT INTO predictions (player_id, game_id, away_score, home_score, updated_at)
+    VALUES (${playerId}, ${gameId}, ${awayScore}, ${homeScore}, NOW())
+    ON CONFLICT (player_id, game_id) DO UPDATE SET
+      away_score = EXCLUDED.away_score,
+      home_score = EXCLUDED.home_score,
+      updated_at = NOW()
+  `;
 
-  return db
-    .prepare("SELECT * FROM predictions WHERE player_id = ? AND game_id = ?")
-    .get(playerId, gameId) as Prediction;
+  const rows = await sql`
+    SELECT * FROM predictions WHERE player_id = ${playerId} AND game_id = ${gameId} LIMIT 1
+  `;
+  return mapPrediction(rows[0] as Record<string, unknown>);
 }
 
-export function setGameResult(
+export async function setGameResult(
   gameId: number,
   awayScore: number,
   homeScore: number,
-): Game {
-  const db = getDb();
+): Promise<Game> {
+  const sql = await ensureDb();
   if (!Number.isInteger(awayScore) || !Number.isInteger(homeScore)) {
     throw new Error("Scores must be whole numbers.");
   }
@@ -308,67 +384,66 @@ export function setGameResult(
     throw new Error("Scores must be between 0 and 99.");
   }
 
-  const info = db
-    .prepare("UPDATE games SET away_score = ?, home_score = ? WHERE id = ?")
-    .run(awayScore, homeScore, gameId);
-  if (info.changes === 0) throw new Error("Game not found.");
-
-  return db.prepare("SELECT * FROM games WHERE id = ?").get(gameId) as Game;
+  const updated = await sql`
+    UPDATE games
+    SET away_score = ${awayScore}, home_score = ${homeScore}
+    WHERE id = ${gameId}
+    RETURNING *
+  `;
+  if (!updated[0]) throw new Error("Game not found.");
+  return mapGame(updated[0] as Record<string, unknown>);
 }
 
-export function clearGameResult(gameId: number): Game {
-  const db = getDb();
-  const info = db
-    .prepare("UPDATE games SET away_score = NULL, home_score = NULL WHERE id = ?")
-    .run(gameId);
-  if (info.changes === 0) throw new Error("Game not found.");
-  return db.prepare("SELECT * FROM games WHERE id = ?").get(gameId) as Game;
+export async function clearGameResult(gameId: number): Promise<Game> {
+  const sql = await ensureDb();
+  const updated = await sql`
+    UPDATE games
+    SET away_score = NULL, home_score = NULL
+    WHERE id = ${gameId}
+    RETURNING *
+  `;
+  if (!updated[0]) throw new Error("Game not found.");
+  return mapGame(updated[0] as Record<string, unknown>);
 }
 
-export function listGames(): Game[] {
-  return getDb()
-    .prepare("SELECT * FROM games ORDER BY kickoff_at ASC, id ASC")
-    .all() as Game[];
+export async function listGames(): Promise<Game[]> {
+  const sql = await ensureDb();
+  const rows = await sql`SELECT * FROM games ORDER BY kickoff_at ASC, id ASC`;
+  return rows.map((row) => mapGame(row as Record<string, unknown>));
 }
 
-export function getLeaderboard(): LeaderboardRow[] {
-  const db = getDb();
-  const players = db
-    .prepare(
-      `SELECT p.id AS player_id, p.display_name, t.name AS team_name
-       FROM players p JOIN teams t ON t.id = p.team_id
-       ORDER BY p.display_name COLLATE NOCASE`,
-    )
-    .all() as Array<{ player_id: number; display_name: string; team_name: string }>;
+export async function getLeaderboard(): Promise<LeaderboardRow[]> {
+  const sql = await ensureDb();
+  const players = await sql`
+    SELECT p.id AS player_id, p.display_name, t.name AS team_name
+    FROM players p
+    JOIN teams t ON t.id = p.team_id
+    ORDER BY LOWER(p.display_name)
+  `;
 
-  const preds = db
-    .prepare(
-      `SELECT pr.player_id, pr.away_score AS pred_away, pr.home_score AS pred_home,
-              g.away_score AS actual_away, g.home_score AS actual_home
-       FROM predictions pr
-       JOIN games g ON g.id = pr.game_id`,
-    )
-    .all() as Array<{
-    player_id: number;
-    pred_away: number;
-    pred_home: number;
-    actual_away: number | null;
-    actual_home: number | null;
-  }>;
+  const preds = await sql`
+    SELECT pr.player_id, pr.away_score AS pred_away, pr.home_score AS pred_home,
+           g.away_score AS actual_away, g.home_score AS actual_home
+    FROM predictions pr
+    JOIN games g ON g.id = pr.game_id
+  `;
 
-  const byPlayer = new Map<number, { points: number; correct_count: number; prediction_count: number }>();
+  const byPlayer = new Map<
+    number,
+    { points: number; correct_count: number; prediction_count: number }
+  >();
   for (const p of players) {
-    byPlayer.set(p.player_id, { points: 0, correct_count: 0, prediction_count: 0 });
+    byPlayer.set(Number(p.player_id), { points: 0, correct_count: 0, prediction_count: 0 });
   }
   for (const row of preds) {
-    const agg = byPlayer.get(row.player_id);
+    const agg = byPlayer.get(Number(row.player_id));
     if (!agg) continue;
     agg.prediction_count += 1;
     const pts = scorePrediction(
-      row.pred_away,
-      row.pred_home,
-      row.actual_away,
-      row.actual_home,
+      Number(row.pred_away),
+      Number(row.pred_home),
+      row.actual_away === null || row.actual_away === undefined ? null : Number(row.actual_away),
+      row.actual_home === null || row.actual_home === undefined ? null : Number(row.actual_home),
     );
     if (pts !== null) {
       agg.points += pts;
@@ -378,8 +453,19 @@ export function getLeaderboard(): LeaderboardRow[] {
 
   return players
     .map((p) => {
-      const agg = byPlayer.get(p.player_id)!;
-      return { ...p, ...agg };
+      const playerId = Number(p.player_id);
+      const agg = byPlayer.get(playerId)!;
+      return {
+        player_id: playerId,
+        display_name: String(p.display_name),
+        team_name: String(p.team_name),
+        ...agg,
+      };
     })
-    .sort((a, b) => b.points - a.points || b.correct_count - a.correct_count || a.display_name.localeCompare(b.display_name));
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.correct_count - a.correct_count ||
+        a.display_name.localeCompare(b.display_name),
+    );
 }

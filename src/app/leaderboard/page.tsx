@@ -3,7 +3,7 @@ import { getLeaderboard } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 export default async function LeaderboardPage() {
-  const rows = getLeaderboard();
+  const rows = await getLeaderboard();
 
   return (
     <section className="panel">

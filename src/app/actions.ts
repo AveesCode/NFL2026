@@ -24,7 +24,7 @@ export async function joinAction(
   const displayName = String(formData.get("displayName") ?? "");
   const teamName = String(formData.get("teamName") ?? "");
   try {
-    const player = joinChallenge(displayName, teamName);
+    const player = await joinChallenge(displayName, teamName);
     await setSessionCookie(player.session_token);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Join failed." };
@@ -49,7 +49,7 @@ export async function savePredictionAction(
   const homeScore = Number(formData.get("homeScore"));
 
   try {
-    upsertPrediction(player.id, gameId, awayScore, homeScore);
+    await upsertPrediction(player.id, gameId, awayScore, homeScore);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Save failed." };
   }
@@ -71,11 +71,11 @@ export async function adminSetScoreAction(
 
   try {
     if (clear) {
-      clearGameResult(gameId);
+      await clearGameResult(gameId);
     } else {
       const awayScore = Number(formData.get("awayScore"));
       const homeScore = Number(formData.get("homeScore"));
-      setGameResult(gameId, awayScore, homeScore);
+      await setGameResult(gameId, awayScore, homeScore);
     }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Update failed." };
