@@ -27,9 +27,14 @@ export function Nav({ playerName, teamName }: Props) {
             <button type="submit">Leave</button>
           </form>
         ) : (
-          <Link href="/join" className="nav-cta">
-            Join
-          </Link>
+          <>
+            <Link href="/join" className="nav-cta">
+              Join
+            </Link>
+            <Link href="/join/reset" className="nav-muted">
+              Reset PIN
+            </Link>
+          </>
         )}
       </nav>
     </header>

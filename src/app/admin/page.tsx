@@ -1,25 +1,34 @@
+import { AdminPlayersForm } from "@/components/AdminPlayersForm";
 import { AdminScheduleForm } from "@/components/AdminScheduleForm";
 import { AdminScoreForm } from "@/components/AdminScoreForm";
 import { AdminSyncForm } from "@/components/AdminSyncForm";
-import { listGames } from "@/lib/db";
+import { listGames, listPlayersAdmin } from "@/lib/db";
 import { formatKickoff } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const games = await listGames();
+  const [games, players] = await Promise.all([listGames(), listPlayersAdmin()]);
 
   return (
     <section className="panel">
-      <h1>Admin — schedule &amp; scores</h1>
+      <h1>Admin — schedule, scores &amp; participants</h1>
       <p className="lede">
-        Sync 2026-season playoff matchups and finished scores from nflverse, or override finals if
-        needed. Sync also removes any leftover placeholder (non-nflverse) games. Default PIN is{" "}
-        <code>nfl2026</code> (override with <code>ADMIN_PIN</code>).
+        Sync 2026-season playoff matchups and finished scores from nflverse, override finals, or
+        manage participants (edit team / delete bad actors). Default PIN is <code>nfl2026</code>{" "}
+        (override with <code>ADMIN_PIN</code>).
       </p>
 
       <AdminSyncForm />
 
+      <h2 className="admin-section-title">Participants</h2>
+      <p className="hint admin-section-hint">
+        Change a player&apos;s team name (free-form, finds or creates the team) or delete them and
+        cascade their predictions. Each action requires the admin PIN.
+      </p>
+      <AdminPlayersForm players={players} />
+
+      <h2 className="admin-section-title">Games</h2>
       {games.length === 0 ? (
         <p className="empty-state">
           No games in the database. Sync after nflverse publishes 2026 playoff rows, or wait for the

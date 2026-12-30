@@ -19,7 +19,7 @@ const body = Source_Sans_3({
 export const metadata: Metadata = {
   title: "NFL 2026 Prediction Challenge",
   description:
-    "Join a team, pick playoff scores, lock at kickoff, and climb the leaderboard — 5 points for exact winner + score.",
+    "Register with email, pick playoff scores with your team, lock at kickoff, and climb the leaderboard — 5 points for exact winner + score.",
 };
 
 export default async function RootLayout({

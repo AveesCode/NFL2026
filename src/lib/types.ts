@@ -10,6 +10,32 @@ export type Player = {
   display_name: string;
   team_id: number;
   session_token: string;
+  email: string | null;
+  pin_hash: string | null;
+  contact_verified_at: string | null;
+  created_at: string;
+};
+
+export type AuthChallenge = {
+  id: number;
+  channel: string;
+  destination: string;
+  purpose: string;
+  code_hash: string;
+  expires_at: string;
+  consumed_at: string | null;
+  attempt_count: number;
+  meta: Record<string, string> | null;
+  created_at: string;
+};
+
+export type AdminPlayerRow = {
+  id: number;
+  display_name: string;
+  email: string | null;
+  team_id: number;
+  team_name: string;
+  has_pin: boolean;
   created_at: string;
 };
 

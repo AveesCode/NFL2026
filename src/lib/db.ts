@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { fetchNflversePlayoffSchedule, PLAYOFF_SEASON } from "./nflverse";
 import { isLocked, scorePrediction } from "./scoring";
 import type {
+  AdminPlayerRow,
+  AuthChallenge,
   ChallengeTeam,
   Game,
   GameWithPrediction,
@@ -98,8 +100,49 @@ async function migrate(sql: Sql) {
       display_name TEXT NOT NULL,
       team_id INTEGER NOT NULL REFERENCES teams(id),
       session_token TEXT NOT NULL UNIQUE,
+      email TEXT UNIQUE,
+      pin_hash TEXT,
+      contact_verified_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+  // Soft cutover: existing cookie-era rows keep null email/pin; new registers require them.
+  await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS email TEXT`;
+  await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS pin_hash TEXT`;
+  await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS contact_verified_at TIMESTAMPTZ`;
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS players_email_uidx
+    ON players (email)
+    WHERE email IS NOT NULL
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS auth_challenges (
+      id SERIAL PRIMARY KEY,
+      channel TEXT NOT NULL,
+      destination TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      consumed_at TIMESTAMPTZ,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      meta_json TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS auth_challenges_dest_purpose_idx
+    ON auth_challenges (destination, purpose, created_at DESC)
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS auth_rate_events (
+      id SERIAL PRIMARY KEY,
+      bucket_key TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS auth_rate_events_bucket_idx
+    ON auth_rate_events (bucket_key, created_at DESC)
   `;
   await sql`
     CREATE TABLE IF NOT EXISTS games (
@@ -147,12 +190,30 @@ export async function ensureDb(): Promise<Sql> {
   return sql;
 }
 
+function mapPlayerRow(row: Record<string, unknown>): Player & { team_name: string } {
+  return {
+    id: Number(row.id),
+    display_name: String(row.display_name),
+    team_id: Number(row.team_id),
+    session_token: String(row.session_token),
+    email: row.email == null ? null : String(row.email),
+    pin_hash: row.pin_hash == null ? null : String(row.pin_hash),
+    contact_verified_at:
+      row.contact_verified_at == null
+        ? null
+        : asIso(row.contact_verified_at as string | Date),
+    created_at: asIso(row.created_at as string | Date),
+    team_name: String(row.team_name),
+  };
+}
+
 export async function findPlayerByToken(
   token: string,
 ): Promise<(Player & { team_name: string }) | null> {
   const sql = await ensureDb();
   const rows = await sql`
-    SELECT p.id, p.display_name, p.team_id, p.session_token, p.created_at, t.name AS team_name
+    SELECT p.id, p.display_name, p.team_id, p.session_token, p.email, p.pin_hash,
+           p.contact_verified_at, p.created_at, t.name AS team_name
     FROM players p
     JOIN teams t ON t.id = p.team_id
     WHERE p.session_token = ${token}
@@ -160,25 +221,29 @@ export async function findPlayerByToken(
   `;
   const row = rows[0];
   if (!row) return null;
-  return {
-    id: Number(row.id),
-    display_name: String(row.display_name),
-    team_id: Number(row.team_id),
-    session_token: String(row.session_token),
-    created_at: asIso(row.created_at as string | Date),
-    team_name: String(row.team_name),
-  };
+  return mapPlayerRow(row as Record<string, unknown>);
 }
 
-export async function joinChallenge(
-  displayName: string,
-  teamName: string,
-): Promise<Player & { team_name: string }> {
+export async function findPlayerByEmail(
+  email: string,
+): Promise<(Player & { team_name: string }) | null> {
   const sql = await ensureDb();
-  const name = displayName.trim();
+  const rows = await sql`
+    SELECT p.id, p.display_name, p.team_id, p.session_token, p.email, p.pin_hash,
+           p.contact_verified_at, p.created_at, t.name AS team_name
+    FROM players p
+    JOIN teams t ON t.id = p.team_id
+    WHERE p.email = ${email}
+    LIMIT 1
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return mapPlayerRow(row as Record<string, unknown>);
+}
+
+async function findOrCreateTeam(sql: Sql, teamName: string): Promise<ChallengeTeam> {
   const team = teamName.trim();
-  if (!name || !team) throw new Error("Name and team are required.");
-  if (name.length > 60) throw new Error("Name is too long.");
+  if (!team) throw new Error("Team name is required.");
   if (team.length > 60) throw new Error("Team name is too long.");
 
   const baseSlug = slugify(team) || "team";
@@ -219,16 +284,235 @@ export async function joinChallenge(
   }
 
   if (!existing) throw new Error("Could not create or find team.");
+  return {
+    id: Number(existing.id),
+    name: String(existing.name),
+    slug: String(existing.slug),
+    created_at: asIso(existing.created_at as string | Date),
+  };
+}
 
+/** @deprecated Cookie-only join — kept for reference; public registration uses registerVerifiedPlayer. */
+export async function joinChallenge(
+  displayName: string,
+  teamName: string,
+): Promise<Player & { team_name: string }> {
+  const sql = await ensureDb();
+  const name = displayName.trim();
+  if (!name) throw new Error("Name is required.");
+  if (name.length > 60) throw new Error("Name is too long.");
+
+  const team = await findOrCreateTeam(sql, teamName);
   const token = randomUUID();
   await sql`
     INSERT INTO players (display_name, team_id, session_token)
-    VALUES (${name}, ${Number(existing.id)}, ${token})
+    VALUES (${name}, ${team.id}, ${token})
   `;
 
   const player = await findPlayerByToken(token);
   if (!player) throw new Error("Join succeeded but session lookup failed.");
   return player;
+}
+
+export async function registerVerifiedPlayer(params: {
+  email: string;
+  displayName: string;
+  teamName: string;
+  pinHash: string;
+}): Promise<Player & { team_name: string }> {
+  const sql = await ensureDb();
+  const name = params.displayName.trim();
+  const email = params.email.trim().toLowerCase();
+  if (!name) throw new Error("Name is required.");
+  if (name.length > 60) throw new Error("Name is too long.");
+
+  const existing = await findPlayerByEmail(email);
+  if (existing) throw new Error("That email is already registered. Log in with your PIN.");
+
+  const team = await findOrCreateTeam(sql, params.teamName);
+  const token = randomUUID();
+  try {
+    await sql`
+      INSERT INTO players (display_name, team_id, session_token, email, pin_hash, contact_verified_at)
+      VALUES (${name}, ${team.id}, ${token}, ${email}, ${params.pinHash}, NOW())
+    `;
+  } catch {
+    throw new Error("That email is already registered. Log in with your PIN.");
+  }
+
+  const player = await findPlayerByToken(token);
+  if (!player) throw new Error("Registration succeeded but session lookup failed.");
+  return player;
+}
+
+export async function rotatePlayerSession(playerId: number): Promise<string> {
+  const sql = await ensureDb();
+  const token = randomUUID();
+  await sql`
+    UPDATE players SET session_token = ${token} WHERE id = ${playerId}
+  `;
+  return token;
+}
+
+export async function updatePlayerPinHash(playerId: number, pinHash: string): Promise<void> {
+  const sql = await ensureDb();
+  await sql`
+    UPDATE players
+    SET pin_hash = ${pinHash}, contact_verified_at = COALESCE(contact_verified_at, NOW())
+    WHERE id = ${playerId}
+  `;
+}
+
+export async function createAuthChallenge(params: {
+  channel: string;
+  destination: string;
+  purpose: string;
+  codeHash: string;
+  expiresAt: string;
+  meta: Record<string, string> | null;
+}): Promise<void> {
+  const sql = await ensureDb();
+  const metaJson = params.meta ? JSON.stringify(params.meta) : null;
+  // Invalidate prior open challenges for same destination+purpose.
+  await sql`
+    UPDATE auth_challenges
+    SET consumed_at = NOW()
+    WHERE destination = ${params.destination}
+      AND purpose = ${params.purpose}
+      AND consumed_at IS NULL
+  `;
+  await sql`
+    INSERT INTO auth_challenges
+      (channel, destination, purpose, code_hash, expires_at, meta_json)
+    VALUES (
+      ${params.channel},
+      ${params.destination},
+      ${params.purpose},
+      ${params.codeHash},
+      ${params.expiresAt},
+      ${metaJson}
+    )
+  `;
+}
+
+function parseMeta(raw: unknown): Record<string, string> | null {
+  if (raw == null) return null;
+  try {
+    const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function findOpenAuthChallenge(
+  destination: string,
+  purpose: string,
+): Promise<AuthChallenge | null> {
+  const sql = await ensureDb();
+  const rows = await sql`
+    SELECT * FROM auth_challenges
+    WHERE destination = ${destination}
+      AND purpose = ${purpose}
+      AND consumed_at IS NULL
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    channel: String(row.channel),
+    destination: String(row.destination),
+    purpose: String(row.purpose),
+    code_hash: String(row.code_hash),
+    expires_at: asIso(row.expires_at as string | Date),
+    consumed_at:
+      row.consumed_at == null ? null : asIso(row.consumed_at as string | Date),
+    attempt_count: Number(row.attempt_count),
+    meta: parseMeta(row.meta_json),
+    created_at: asIso(row.created_at as string | Date),
+  };
+}
+
+export async function incrementChallengeAttempts(id: number): Promise<void> {
+  const sql = await ensureDb();
+  await sql`
+    UPDATE auth_challenges SET attempt_count = attempt_count + 1 WHERE id = ${id}
+  `;
+}
+
+export async function consumeAuthChallenge(id: number): Promise<void> {
+  const sql = await ensureDb();
+  await sql`
+    UPDATE auth_challenges SET consumed_at = NOW() WHERE id = ${id}
+  `;
+}
+
+export async function recordRateEvent(bucketKey: string): Promise<void> {
+  const sql = await ensureDb();
+  await sql`
+    INSERT INTO auth_rate_events (bucket_key) VALUES (${bucketKey})
+  `;
+}
+
+export async function countRecentRateEvents(
+  bucketKey: string,
+  windowMs: number,
+): Promise<number> {
+  const sql = await ensureDb();
+  const since = new Date(Date.now() - windowMs).toISOString();
+  const rows = await sql`
+    SELECT COUNT(*)::int AS c FROM auth_rate_events
+    WHERE bucket_key = ${bucketKey} AND created_at >= ${since}
+  `;
+  return Number(rows[0]?.c ?? 0);
+}
+
+export async function listPlayersAdmin(): Promise<AdminPlayerRow[]> {
+  const sql = await ensureDb();
+  const rows = await sql`
+    SELECT p.id, p.display_name, p.email, p.team_id, t.name AS team_name,
+           p.pin_hash IS NOT NULL AS has_pin, p.created_at
+    FROM players p
+    JOIN teams t ON t.id = p.team_id
+    ORDER BY LOWER(p.display_name), p.id
+  `;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    display_name: String(row.display_name),
+    email: row.email == null ? null : String(row.email),
+    team_id: Number(row.team_id),
+    team_name: String(row.team_name),
+    has_pin: Boolean(row.has_pin),
+    created_at: asIso(row.created_at as string | Date),
+  }));
+}
+
+export async function adminUpdatePlayerTeam(
+  playerId: number,
+  teamName: string,
+): Promise<void> {
+  const sql = await ensureDb();
+  const team = await findOrCreateTeam(sql, teamName);
+  const updated = await sql`
+    UPDATE players SET team_id = ${team.id} WHERE id = ${playerId}
+    RETURNING id
+  `;
+  if (updated.length === 0) throw new Error("Player not found.");
+}
+
+export async function adminDeletePlayer(playerId: number): Promise<void> {
+  const sql = await ensureDb();
+  await sql`DELETE FROM predictions WHERE player_id = ${playerId}`;
+  const deleted = await sql`
+    DELETE FROM players WHERE id = ${playerId} RETURNING id
+  `;
+  if (deleted.length === 0) throw new Error("Player not found.");
 }
 
 export async function listGamesWithPredictions(

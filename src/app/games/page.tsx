@@ -19,7 +19,7 @@ export default async function GamesPage() {
         {!player ? (
           <>
             {" "}
-            <Link href="/join">Join</Link> to submit picks.
+            <Link href="/join">Register or log in</Link> to submit picks.
           </>
         ) : null}
       </p>
@@ -66,7 +66,7 @@ export default async function GamesPage() {
                   <p className="locked-note">Locked after kickoff</p>
                 ) : (
                   <p className="locked-note">
-                    <Link href="/join">Join</Link> to enter a prediction.
+                    <Link href="/join">Register or log in</Link> to enter a prediction.
                   </p>
                 )}
               </article>
