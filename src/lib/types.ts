@@ -31,7 +31,6 @@ export type ScheduleSyncResult = {
   scoresFilled: number;
   scoresSkippedManual: number;
   placeholdersRemoved: number;
-  placeholdersKeptWithPredictions: number;
   message: string;
 };
 

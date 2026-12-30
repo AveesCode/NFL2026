@@ -33,7 +33,7 @@ export function AdminScheduleForm({ game }: { game: Game }) {
         Edit matchup / kickoff (Eastern).{" "}
         {game.external_game_id
           ? `Synced id: ${game.external_game_id}`
-          : "Placeholder — no nflverse id yet."}
+          : "Unlinked — will be removed on the next sync."}
       </p>
       <label>
         Round

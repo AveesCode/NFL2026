@@ -13,7 +13,7 @@ Web app for teams and members to predict NFL playoff game scores. Picks lock at 
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `DATABASE_URL` | **Yes** | Postgres connection string (Neon / Vercel Postgres). Tables + seed create on first request. |
+| `DATABASE_URL` | **Yes** | Postgres connection string (Neon / Vercel Postgres). Tables create on first request (no demo game seed). |
 | `ADMIN_PIN` | No | PIN for `/admin` (schedule sync, matchup edits, final scores). Default: `nfl2026` (change for any shared URL). |
 | `CRON_SECRET` | For cron | Bearer token for `GET`/`POST` `/api/cron/sync-schedule`. Set in Vercel so daily cron can run. |
 
@@ -42,7 +42,7 @@ Open [http://localhost:3000](http://localhost:3000).
 3. **Admin** — sync schedule & scores from nflverse and/or edit matchups; override finals if needed
 4. **Leaderboard** — ranked by points (5 per exact hit)
 
-Seeded schedule uses placeholder 2026-season playoff slots (relative kickoff times on first DB init). Target games are **Jan–Feb 2027**. When nflverse publishes playoff rows for `season=2026`, use **Admin → Sync schedule & scores** (or the daily cron) to upsert matchups/kickoffs and auto-fill finished scores when the DB still has empty score columns.
+There is **no demo seed**. The games list stays empty until nflverse publishes 2026-season playoff rows (Jan–Feb **2027**). Use **Admin → Sync schedule & scores** (or the daily cron) to upsert matchups/kickoffs, auto-fill finished scores when DB scores are empty, and **remove any leftover placeholder** rows (`external_game_id` null).
 
 ## Deploy on Vercel
 
@@ -65,7 +65,16 @@ curl -X POST "https://nfl-2026-omega.vercel.app/api/cron/sync-schedule" \
   -H "Authorization: Bearer $CRON_SECRET"
 ```
 
-Until nflverse has 2026 playoff rows, sync is a no-op and placeholders remain. **Finished** games (both scores present in the feed) auto-fill when DB scores are empty. In-progress / not-yet-played games leave scores null. Admin overrides are preserved; clear a result then sync to re-pull from the feed.
+Until nflverse has 2026 playoff rows, sync clears placeholder games and leaves an empty schedule. **Finished** games (both scores present in the feed) auto-fill when DB scores are empty. In-progress / not-yet-played games leave scores null. Admin overrides are preserved; clear a result then sync to re-pull from the feed.
+
+### Clearing a wrong prod schedule
+
+After this change is deployed: open `/admin` → **Sync schedule & scores**. That deletes every game without an `external_game_id` (and its predictions). No SQL required. Optional one-time SQL if you cannot deploy yet:
+
+```sql
+DELETE FROM predictions WHERE game_id IN (SELECT id FROM games WHERE external_game_id IS NULL);
+DELETE FROM games WHERE external_game_id IS NULL;
+```
 
 ## Data attribution
 
