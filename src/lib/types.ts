@@ -39,6 +39,21 @@ export type AdminPlayerRow = {
   created_at: string;
 };
 
+/** Invite code that gates self-registration (company challenge). */
+export type RegistrationCode = {
+  id: number;
+  code: string;
+  label: string | null;
+  max_uses: number;
+  use_count: number;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  /** Derived: not revoked, not expired, uses remaining. */
+  active: boolean;
+};
+
 export type Game = {
   id: number;
   round_label: string;

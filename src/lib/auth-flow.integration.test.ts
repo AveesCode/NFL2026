@@ -26,7 +26,7 @@ describe("auth flow integration (local Postgres)", { skip: !run }, () => {
     const client = new pg.Client({ connectionString: DATABASE_URL });
     await client.connect();
     await client.query(
-      "DROP TABLE IF EXISTS predictions, games, auth_rate_events, auth_challenges, players, teams CASCADE",
+      "DROP TABLE IF EXISTS predictions, games, auth_rate_events, auth_challenges, registration_codes, players, teams CASCADE",
     );
     await client.end();
   });
@@ -89,5 +89,33 @@ describe("auth flow integration (local Postgres)", { skip: !run }, () => {
     const { findPlayerByEmail } = await import("./db");
     const miss = await findPlayerByEmail("nobody-here@example.com");
     assert.equal(miss, null);
+  });
+
+  it("registration code: create → consume once → second consume fails", async () => {
+    const {
+      createRegistrationCodes,
+      consumeRegistrationCode,
+      listActiveRegistrationCodes,
+    } = await import("./db");
+
+    const [created] = await createRegistrationCodes({
+      count: 1,
+      maxUses: 1,
+      label: "test",
+    });
+    assert.ok(created?.code);
+    assert.equal(created.active, true);
+
+    const activeBefore = await listActiveRegistrationCodes();
+    assert.ok(activeBefore.some((c) => c.id === created.id));
+
+    const used = await consumeRegistrationCode(created.code.toLowerCase());
+    assert.equal(used.use_count, 1);
+    assert.equal(used.active, false);
+
+    await assert.rejects(
+      () => consumeRegistrationCode(created.code),
+      /Invalid, expired, or already used/,
+    );
   });
 });

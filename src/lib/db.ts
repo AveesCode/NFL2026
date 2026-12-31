@@ -11,8 +11,10 @@ import type {
   LeaderboardRow,
   Player,
   Prediction,
+  RegistrationCode,
   ScheduleSyncResult,
 } from "./types";
+import { generateRegistrationCode, normalizeRegistrationCode } from "./registration-code";
 
 type Sql = NeonQueryFunction<false, false>;
 
@@ -199,7 +201,48 @@ async function migrate(sql: Sql) {
       UNIQUE (player_id, game_id)
     )
   `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS registration_codes (
+      id SERIAL PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      label TEXT,
+      max_uses INTEGER NOT NULL DEFAULT 1,
+      use_count INTEGER NOT NULL DEFAULT 0,
+      expires_at TIMESTAMPTZ,
+      revoked_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_used_at TIMESTAMPTZ
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS registration_codes_active_idx
+    ON registration_codes (revoked_at, expires_at, use_count, max_uses)
+  `;
   // No demo seed — schedule comes only from nflverse sync.
+}
+
+function mapRegistrationCode(row: Record<string, unknown>): RegistrationCode {
+  const maxUses = Number(row.max_uses);
+  const useCount = Number(row.use_count);
+  const expiresAt =
+    row.expires_at == null ? null : asIso(row.expires_at as string | Date);
+  const revokedAt =
+    row.revoked_at == null ? null : asIso(row.revoked_at as string | Date);
+  const expired = expiresAt != null && new Date(expiresAt).getTime() <= Date.now();
+  const active = revokedAt == null && !expired && useCount < maxUses;
+  return {
+    id: Number(row.id),
+    code: String(row.code),
+    label: row.label == null ? null : String(row.label),
+    max_uses: maxUses,
+    use_count: useCount,
+    expires_at: expiresAt,
+    revoked_at: revokedAt,
+    created_at: asIso(row.created_at as string | Date),
+    last_used_at:
+      row.last_used_at == null ? null : asIso(row.last_used_at as string | Date),
+    active,
+  };
 }
 
 export async function ensureDb(): Promise<Sql> {
@@ -609,6 +652,106 @@ export async function adminDeletePlayer(playerId: number): Promise<void> {
     DELETE FROM players WHERE id = ${playerId} RETURNING id
   `;
   if (deleted.length === 0) throw new Error("Player not found.");
+}
+
+export async function listRegistrationCodes(): Promise<RegistrationCode[]> {
+  const sql = await ensureDb();
+  const rows = await sql`
+    SELECT * FROM registration_codes
+    ORDER BY created_at DESC, id DESC
+  `;
+  return rows.map((row) => mapRegistrationCode(row as Record<string, unknown>));
+}
+
+export async function listActiveRegistrationCodes(): Promise<RegistrationCode[]> {
+  const all = await listRegistrationCodes();
+  return all.filter((c) => c.active);
+}
+
+/**
+ * Create one or more invite codes. Returns the newly created rows (plaintext codes).
+ */
+export async function createRegistrationCodes(params: {
+  count: number;
+  maxUses: number;
+  label?: string | null;
+  expiresAt?: string | null;
+}): Promise<RegistrationCode[]> {
+  const sql = await ensureDb();
+  const count = Math.floor(params.count);
+  const maxUses = Math.floor(params.maxUses);
+  if (!Number.isFinite(count) || count < 1 || count > 50) {
+    throw new Error("Create between 1 and 50 codes at a time.");
+  }
+  if (!Number.isFinite(maxUses) || maxUses < 1 || maxUses > 500) {
+    throw new Error("Max uses must be between 1 and 500.");
+  }
+  const label = params.label?.trim() ? params.label.trim().slice(0, 80) : null;
+  const expiresAt = params.expiresAt ?? null;
+  if (expiresAt) {
+    const t = new Date(expiresAt);
+    if (Number.isNaN(t.getTime())) throw new Error("Invalid expiration.");
+    if (t.getTime() <= Date.now()) throw new Error("Expiration must be in the future.");
+  }
+
+  const created: RegistrationCode[] = [];
+  for (let i = 0; i < count; i += 1) {
+    let inserted: RegistrationCode | null = null;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const code = generateRegistrationCode();
+      try {
+        const rows = await sql`
+          INSERT INTO registration_codes (code, label, max_uses, expires_at)
+          VALUES (${code}, ${label}, ${maxUses}, ${expiresAt})
+          RETURNING *
+        `;
+        inserted = mapRegistrationCode(rows[0] as Record<string, unknown>);
+        break;
+      } catch {
+        // Unique collision — retry with a new code.
+      }
+    }
+    if (!inserted) throw new Error("Could not generate a unique registration code.");
+    created.push(inserted);
+  }
+  return created;
+}
+
+export async function revokeRegistrationCode(id: number): Promise<void> {
+  const sql = await ensureDb();
+  const updated = await sql`
+    UPDATE registration_codes
+    SET revoked_at = NOW()
+    WHERE id = ${id} AND revoked_at IS NULL
+    RETURNING id
+  `;
+  if (updated.length === 0) throw new Error("Code not found or already revoked.");
+}
+
+/**
+ * Atomically consume one use of an active registration code.
+ * Accepts codes with or without dashes / mixed case.
+ */
+export async function consumeRegistrationCode(rawCode: string): Promise<RegistrationCode> {
+  const sql = await ensureDb();
+  const normalized = normalizeRegistrationCode(rawCode);
+  if (!normalized || normalized.length < 6) {
+    throw new Error("Enter a valid registration code from your admin.");
+  }
+
+  const rows = await sql`
+    UPDATE registration_codes
+    SET use_count = use_count + 1, last_used_at = NOW()
+    WHERE UPPER(REPLACE(code, '-', '')) = ${normalized}
+      AND revoked_at IS NULL
+      AND (expires_at IS NULL OR expires_at > NOW())
+      AND use_count < max_uses
+    RETURNING *
+  `;
+  if (rows.length === 0) {
+    throw new Error("Invalid, expired, or already used registration code.");
+  }
+  return mapRegistrationCode(rows[0] as Record<string, unknown>);
 }
 
 export async function listGamesWithPredictions(
