@@ -6,8 +6,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * One-shot PIN reveal after register / self-reset.
- * Flash cookie is read-only here; a client Server Action clears it after paint.
- * (PR #16 used cookies().set during RSC render → production crash on this page.)
+ * Session cookie is NOT set yet — only after the user continues from this page.
+ * If flash is missing, send them to login (they are not logged in).
  */
 export default async function JoinPinPage() {
   const flash = await getPinFlash();
