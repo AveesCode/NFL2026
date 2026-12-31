@@ -19,6 +19,37 @@ type Sql = NeonQueryFunction<false, false>;
 let sqlInstance: Sql | null = null;
 let schemaReady: Promise<void> | null = null;
 
+function isLocalPostgresUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  } catch {
+    return /@localhost\b|@127\.0\.0\.1\b/.test(url);
+  }
+}
+
+/** Neon-compatible tagged template over node-postgres (local integration tests). */
+function createPgTaggedSql(connectionString: string): Sql {
+  // Lazy require so production Neon deploys do not need `pg` at runtime.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Pool } = require("pg") as typeof import("pg");
+  const pool = new Pool({ connectionString });
+  const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    let text = "";
+    const params: unknown[] = [];
+    for (let i = 0; i < strings.length; i++) {
+      text += strings[i];
+      if (i < values.length) {
+        params.push(values[i]);
+        text += `$${params.length}`;
+      }
+    }
+    const result = await pool.query(text, params);
+    return result.rows;
+  }) as Sql;
+  return sql;
+}
+
 function getSql(): Sql {
   const url = process.env.DATABASE_URL;
   if (!url) {
@@ -26,8 +57,16 @@ function getSql(): Sql {
       "DATABASE_URL is not set. Add a Postgres connection string (Neon / Vercel Postgres) to .env.local or Vercel env vars.",
     );
   }
-  if (!sqlInstance) sqlInstance = neon(url);
+  if (!sqlInstance) {
+    sqlInstance = isLocalPostgresUrl(url) ? createPgTaggedSql(url) : neon(url);
+  }
   return sqlInstance;
+}
+
+/** Test helper: drop cached client/schema so a fresh DATABASE_URL is picked up. */
+export function resetDbClientForTests() {
+  sqlInstance = null;
+  schemaReady = null;
 }
 
 function slugify(name: string): string {
@@ -224,11 +263,18 @@ export async function findPlayerByToken(
   return mapPlayerRow(row as Record<string, unknown>);
 }
 
+function normalizeEmailKey(value: string): string {
+  return String(value ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
 export async function findPlayerByEmail(
   email: string,
 ): Promise<(Player & { team_name: string }) | null> {
   const sql = await ensureDb();
-  const normalized = email.trim().toLowerCase();
+  const normalized = normalizeEmailKey(email);
   // Case-insensitive match; LEFT JOIN so a missing team row cannot hide the player.
   const rows = await sql`
     SELECT p.id, p.display_name, p.team_id, p.session_token, p.email, p.pin_hash,
@@ -324,7 +370,7 @@ export async function registerVerifiedPlayer(params: {
 }): Promise<Player & { team_name: string }> {
   const sql = await ensureDb();
   const name = params.displayName.trim();
-  const email = params.email.trim().toLowerCase();
+  const email = normalizeEmailKey(params.email);
   if (!name) throw new Error("Name is required.");
   if (name.length > 60) throw new Error("Name is too long.");
 
@@ -338,7 +384,7 @@ export async function registerVerifiedPlayer(params: {
 
   // Soft cutover: claim an email row that never received a PIN (should be rare).
   if (existing && !existing.pin_hash) {
-    await sql`
+    const updated = await sql`
       UPDATE players
       SET display_name = ${name},
           team_id = ${team.id},
@@ -347,20 +393,34 @@ export async function registerVerifiedPlayer(params: {
           pin_hash = ${params.pinHash},
           contact_verified_at = NOW()
       WHERE id = ${existing.id}
+      RETURNING email, pin_hash
     `;
+    const row = updated[0] as { email?: string; pin_hash?: string } | undefined;
+    if (!row?.email || !row?.pin_hash) {
+      throw new Error("Registration update did not persist email and PIN.");
+    }
   } else {
     try {
-      await sql`
+      const inserted = await sql`
         INSERT INTO players (display_name, team_id, session_token, email, pin_hash, contact_verified_at)
         VALUES (${name}, ${team.id}, ${token}, ${email}, ${params.pinHash}, NOW())
+        RETURNING email, pin_hash
       `;
-    } catch {
+      const row = inserted[0] as { email?: string; pin_hash?: string } | undefined;
+      if (!row?.email || !row?.pin_hash) {
+        throw new Error("Registration insert did not persist email and PIN.");
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("did not persist")) throw e;
       throw new Error("That email is already registered. Log in with your PIN.");
     }
   }
 
   const player = await findPlayerByToken(token);
   if (!player) throw new Error("Registration succeeded but session lookup failed.");
+  if (!player.email || normalizeEmailKey(player.email) !== email) {
+    throw new Error("Registration saved but email lookup key mismatch.");
+  }
   return player;
 }
 
