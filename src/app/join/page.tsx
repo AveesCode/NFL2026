@@ -17,10 +17,9 @@ export default async function JoinPage({ searchParams }: { searchParams: SearchP
     <section className="panel">
       <h1>Login/Join</h1>
       <p className="lede">
-        Log in with your email and 6-digit login PIN. New here? Switch to the{" "}
-        <strong>Register</strong> tab to verify your email, pick a name and team, then get a PIN.
-        Codes are emailed when Resend is configured; otherwise they appear on screen. Forgot PIN?{" "}
-        Use Reset Login PIN.
+        Log in with your email and 6-digit login PIN. New here? Ask your admin for a{" "}
+        <strong>registration code</strong>, then use the <strong>Register</strong> tab (code + email
+        + name + team) to get a PIN. Forgot PIN? Ask an admin to reset it, or use Reset Login PIN.
       </p>
       <JoinForm initialMode={initialMode} initialEmail={initialEmail} />
     </section>

@@ -13,9 +13,12 @@ import {
   adminDeletePlayer,
   adminUpdatePlayerTeam,
   clearGameResult,
+  consumeRegistrationCode,
+  createRegistrationCodes,
   findPlayerByEmail,
   findPlayerById,
   registerVerifiedPlayer,
+  revokeRegistrationCode,
   rotatePlayerSession,
   setGameResult,
   syncScheduleFromNflverse,
@@ -28,6 +31,7 @@ import {
 import { easternKickoffToUtcIso } from "@/lib/nflverse";
 import { isValidEmail, normalizeEmail, startEmailOtp, verifyEmailOtp } from "@/lib/otp";
 import { generatePin, hashPin, isValidPinFormat, normalizePin, verifyPin } from "@/lib/pin";
+import { normalizeRegistrationCode } from "@/lib/registration-code";
 
 export type ActionState = {
   ok: boolean;
@@ -39,19 +43,31 @@ export type ActionState = {
   emailDelivered?: boolean;
   step?: "otp" | "done";
   email?: string;
+  /** Newly generated registration codes (admin). */
+  codes?: string[];
 };
 
 const LOGIN_FAIL_LIMIT = 5;
 const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
 
-export async function registerStartAction(
+/**
+ * Self-register gated by an admin registration code.
+ * Consumes one use of the code, creates email+PIN account, shows PIN once (no OTP/Resend).
+ */
+export async function registerWithCodeAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  const registrationCode = normalizeRegistrationCode(
+    String(formData.get("registrationCode") ?? ""),
+  );
   const email = normalizeEmail(String(formData.get("email") ?? ""));
   const displayName = String(formData.get("displayName") ?? "").trim();
   const teamName = String(formData.get("teamName") ?? "").trim();
 
+  if (!registrationCode) {
+    return { ok: false, error: "Enter the registration code from your admin." };
+  }
   if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
   if (!displayName || !teamName) {
     return { ok: false, error: "Name and team are required." };
@@ -66,63 +82,36 @@ export async function registerStartAction(
       return { ok: false, error: "That email is already registered. Log in with your PIN." };
     }
 
-    const code = await startEmailOtp({
-      destination: email,
-      purpose: "register",
-      meta: { displayName, teamName },
-    });
-    const delivery = await sendOtpEmail(email, code, "register");
-    if (delivery.sent) {
-      return {
-        ok: true,
-        step: "otp",
-        email,
-        emailDelivered: true,
-        message: "Check your email for a 6-digit code.",
-      };
-    }
-    return {
-      ok: true,
-      step: "otp",
-      email,
-      otp: code,
-      emailDelivered: false,
-      message: "Email not sent — copy this verification code.",
-    };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not start registration." };
-  }
-}
-
-export async function registerVerifyAction(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const email = normalizeEmail(String(formData.get("email") ?? ""));
-  const code = String(formData.get("code") ?? "");
-
-  try {
-    const { meta } = await verifyEmailOtp({ destination: email, purpose: "register", code });
-    const displayName = meta?.displayName?.trim() ?? "";
-    const teamName = meta?.teamName?.trim() ?? "";
-    if (!displayName || !teamName) {
-      return { ok: false, error: "Registration data expired. Start again." };
-    }
+    // Gate first — burn a use only for a valid unused code.
+    await consumeRegistrationCode(registrationCode);
 
     const pin = generatePin();
     const pinHash = await hashPin(pin);
-    const player = await registerVerifiedPlayer({
-      email,
-      displayName,
-      teamName,
-      pinHash,
-    });
-    // Ensure the PIN we show is the one stored (guards against races / write failures).
+    let player;
+    try {
+      player = await registerVerifiedPlayer({
+        email,
+        displayName,
+        teamName,
+        pinHash,
+      });
+    } catch (e) {
+      // Code was consumed; surface a clear error (admin can issue another code).
+      return {
+        ok: false,
+        error:
+          e instanceof Error
+            ? `${e.message} Your registration code was marked used — ask admin for a new one if needed.`
+            : "Registration failed after using the code. Ask admin for a new code.",
+      };
+    }
+
     const stored = await findPlayerByEmail(email);
     if (!stored?.pin_hash || !(await verifyPin(pin, stored.pin_hash))) {
-      return { ok: false, error: "PIN save failed. Please try registering again." };
+      return { ok: false, error: "PIN save failed. Please try registering again with a new code." };
     }
     await setSessionCookie(player.session_token);
+    // Optional Resend if configured — not required; PIN always shown on screen.
     const delivery = await sendPinEmail(email, pin, "new");
     return {
       ok: true,
@@ -131,11 +120,11 @@ export async function registerVerifyAction(
       email,
       emailDelivered: delivery.sent,
       message: delivery.sent
-        ? "Registered. Save your login PIN (not the verification code) — it was also emailed."
-        : "Registered. Email not sent — copy and save this login PIN (not the verification code).",
+        ? "Registered. Save your 6-digit login PIN — it was also emailed."
+        : "Registered. Copy and save this 6-digit login PIN — you need it to log in.",
     };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Verification failed." };
+    return { ok: false, error: e instanceof Error ? e.message : "Could not register." };
   }
 }
 
@@ -440,6 +429,71 @@ export async function adminDeletePlayerAction(
   revalidatePath("/leaderboard");
   revalidatePath("/games");
   return { ok: true, message: "Participant deleted." };
+}
+
+/** Admin generates one or more registration invite codes. */
+export async function adminCreateRegistrationCodesAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const adminPin = String(formData.get("pin") ?? "");
+  if (!checkAdminPin(adminPin)) return { ok: false, error: "Invalid admin PIN." };
+
+  const count = Number(formData.get("count") ?? "1");
+  const maxUses = Number(formData.get("maxUses") ?? "1");
+  const label = String(formData.get("label") ?? "").trim();
+  const expiresDaysRaw = String(formData.get("expiresDays") ?? "").trim();
+
+  let expiresAt: string | null = null;
+  if (expiresDaysRaw) {
+    const days = Number(expiresDaysRaw);
+    if (!Number.isFinite(days) || days < 1 || days > 365) {
+      return { ok: false, error: "Expires in days must be 1–365, or leave blank." };
+    }
+    expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+  }
+
+  try {
+    const created = await createRegistrationCodes({
+      count,
+      maxUses,
+      label: label || null,
+      expiresAt,
+    });
+    revalidatePath("/admin");
+    return {
+      ok: true,
+      step: "done",
+      codes: created.map((c) => c.code),
+      message:
+        created.length === 1
+          ? "Registration code created — copy and share it. Shown below; also listed under Active codes."
+          : `${created.length} registration codes created — copy and share. Also listed under Active codes.`,
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Could not create codes." };
+  }
+}
+
+export async function adminRevokeRegistrationCodeAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const adminPin = String(formData.get("pin") ?? "");
+  if (!checkAdminPin(adminPin)) return { ok: false, error: "Invalid admin PIN." };
+
+  const codeId = Number(formData.get("codeId"));
+  if (!Number.isFinite(codeId) || codeId <= 0) {
+    return { ok: false, error: "Invalid code." };
+  }
+
+  try {
+    await revokeRegistrationCode(codeId);
+    revalidatePath("/admin");
+    return { ok: true, message: "Registration code revoked." };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Could not revoke code." };
+  }
 }
 
 /** Admin creates a participant with email + hashed login PIN (shown once). */

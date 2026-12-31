@@ -277,6 +277,29 @@ a {
   color: var(--navy);
 }
 
+.reg-code-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.15rem;
+  letter-spacing: 0.04em;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.reg-code-reveal-list {
+  list-style: none;
+  margin: 0.75rem 0 1rem;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.reg-code-reveal-list li {
+  padding: 0.65rem 0.85rem;
+  border: 1px dashed var(--line);
+  border-radius: 0.65rem;
+  background: rgba(255, 255, 255, 0.75);
+}
+
 .admin-player-list {
   display: grid;
   gap: 1rem;

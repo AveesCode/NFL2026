@@ -4,12 +4,10 @@ import Link from "next/link";
 import { useActionState, useState } from "react";
 import {
   loginAction,
-  registerStartAction,
-  registerVerifyAction,
+  registerWithCodeAction,
   type ActionState,
 } from "@/app/actions";
 import { PinReveal } from "./PinReveal";
-import { OtpReveal } from "./OtpReveal";
 
 const initial: ActionState = { ok: false };
 
@@ -22,30 +20,20 @@ type Props = {
 
 export function JoinForm({ initialMode = "login", initialEmail = "" }: Props) {
   // Email comes from Leave / leaveToLoginAction → /join?mode=login&email=… (SSR).
-  // Do not rely on sessionStorage in useState — SSR leaves it empty and hydration
-  // does not re-run the initializer. Default tab is Log in; Register only when chosen.
   const [mode, setMode] = useState<Mode>(initialEmail ? "login" : initialMode);
   const [loginEmail, setLoginEmail] = useState(initialEmail);
-  const [regStart, regStartAction, regStartPending] = useActionState(
-    registerStartAction,
-    initial,
-  );
-  const [regVerify, regVerifyAction, regVerifyPending] = useActionState(
-    registerVerifyAction,
-    initial,
-  );
+  const [reg, regAction, regPending] = useActionState(registerWithCodeAction, initial);
   const [login, loginFormAction, loginPending] = useActionState(loginAction, initial);
 
-  const otpEmail = regStart.ok && regStart.step === "otp" ? regStart.email : undefined;
-  const donePin = regVerify.ok && regVerify.step === "done" ? regVerify.pin : undefined;
+  const donePin = reg.ok && reg.step === "done" ? reg.pin : undefined;
 
   if (donePin) {
     return (
       <PinReveal
         pin={donePin}
-        email={regVerify.email}
-        message={regVerify.message}
-        emailDelivered={regVerify.emailDelivered === true}
+        email={reg.email}
+        message={reg.message}
+        emailDelivered={reg.emailDelivered === true}
       />
     );
   }
@@ -74,90 +62,63 @@ export function JoinForm({ initialMode = "login", initialEmail = "" }: Props) {
       </div>
 
       {mode === "register" ? (
-        otpEmail ? (
-          <form action={regVerifyAction} className="panel-form">
-            <input type="hidden" name="email" value={otpEmail} />
-            <OtpReveal
-              code={regStart.otp ?? ""}
-              email={otpEmail}
-              emailDelivered={regStart.emailDelivered === true}
+        <form action={regAction} className="panel-form">
+          <label>
+            Registration code
+            <input
+              name="registrationCode"
+              required
+              maxLength={32}
+              placeholder="NFL-AB12CD"
+              autoComplete="off"
+              spellCheck={false}
             />
-            <label>
-              Verification code
-              <input
-                name="code"
-                inputMode="numeric"
-                pattern="\d{6}"
-                maxLength={6}
-                required
-                autoComplete="one-time-code"
-                placeholder="123456"
-                defaultValue={regStart.otp && regStart.emailDelivered === false ? regStart.otp : ""}
-              />
-            </label>
-            {regVerify.error ? (
-              <p className="form-error" role="alert">
-                {regVerify.error}
-              </p>
-            ) : null}
-            <button type="submit" disabled={regVerifyPending} className="btn-primary">
-              {regVerifyPending ? "Verifying…" : "Verify & get PIN"}
-            </button>
-            <p className="hint">
-              Wrong email?{" "}
-              <button type="button" className="linkish" onClick={() => window.location.reload()}>
-                Start over
-              </button>
+          </label>
+          <label>
+            Email
+            <input
+              name="email"
+              type="email"
+              required
+              maxLength={254}
+              placeholder="you@company.com"
+              autoComplete="email"
+            />
+          </label>
+          <label>
+            Your name
+            <input
+              name="displayName"
+              required
+              maxLength={60}
+              placeholder="Alex Rivera"
+              autoComplete="nickname"
+            />
+          </label>
+          <label>
+            Team name
+            <input
+              name="teamName"
+              required
+              maxLength={60}
+              placeholder="Gridiron Guardians"
+              autoComplete="organization"
+            />
+          </label>
+          <p className="hint">
+            Ask your admin for a <strong>registration code</strong>. Join with the same team name as
+            your coworkers. You&apos;ll get a 6-digit <strong>login PIN</strong> — save it. Use this
+            email + PIN to log in later.
+          </p>
+          {reg.error ? (
+            <p className="form-error" role="alert">
+              {reg.error}
             </p>
-          </form>
-        ) : (
-          <form action={regStartAction} className="panel-form">
-            <label>
-              Email
-              <input
-                name="email"
-                type="email"
-                required
-                maxLength={254}
-                placeholder="you@company.com"
-                autoComplete="email"
-              />
-            </label>
-            <label>
-              Your name
-              <input
-                name="displayName"
-                required
-                maxLength={60}
-                placeholder="Alex Rivera"
-                autoComplete="nickname"
-              />
-            </label>
-            <label>
-              Team name
-              <input
-                name="teamName"
-                required
-                maxLength={60}
-                placeholder="Gridiron Guardians"
-                autoComplete="organization"
-              />
-            </label>
-            <p className="hint">
-              Join with the same team name as your coworkers. You&apos;ll get a verification code
-              (emailed when Resend is configured, otherwise shown on screen), then a 6-digit login
-              PIN. Remember the email — you need it to log in later.
-            </p>
-            {regStart.error ? (
-              <p className="form-error" role="alert">
-                {regStart.error}
-              </p>
-            ) : null}
-            <button type="submit" disabled={regStartPending} className="btn-primary">
-              {regStartPending ? "Creating code…" : "Get verification code"}
-            </button>
-          </form>
-        )
+          ) : null}
+          <button type="submit" disabled={regPending} className="btn-primary">
+            {regPending ? "Registering…" : "Register & get PIN"}
+          </button>
+        </form>
       ) : (
         <form action={loginFormAction} className="panel-form">
           <label>
@@ -189,7 +150,7 @@ export function JoinForm({ initialMode = "login", initialEmail = "" }: Props) {
           </label>
           <p className="hint">
             Use the <strong>same email</strong> you registered with and your 6-digit{" "}
-            <strong>login PIN</strong> (not the verification code).
+            <strong>login PIN</strong>.
           </p>
           {login.error ? (
             <p className="form-error" role="alert">
@@ -200,8 +161,8 @@ export function JoinForm({ initialMode = "login", initialEmail = "" }: Props) {
             {loginPending ? "Signing in…" : "Log in"}
           </button>
           <p className="hint">
-            Forgot your PIN?{" "}
-            <Link href="/join/reset">Reset Login PIN</Link>
+            Forgot your PIN? Ask an admin to reset it, or use{" "}
+            <Link href="/join/reset">Reset Login PIN</Link> (on-screen code).
           </p>
         </form>
       )}
