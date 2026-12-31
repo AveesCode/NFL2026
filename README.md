@@ -71,6 +71,17 @@ See the checklist: ask your Project for `docs/vercel-deploy.md`, or follow:
 6. Optional email: `MAILGUN_API_KEY` + `MAILGUN_DOMAIN` + `EMAIL_FROM` (and `MAILGUN_BASE_URL` if needed)
 7. Deploy — URL will be like `https://nfl-2026-supersolar.vercel.app` (or your custom domain)
 
+### Preview deployments and Neon branches
+
+With Neon preview branching enabled, each PR preview gets its own `preview/<git-branch>` database branch. Neon's Free plan allows 10 branches per project (including the main one); once they are used up, new previews fail within seconds while production keeps deploying.
+
+`.github/workflows/neon-preview-cleanup.yml` deletes a PR's database branch when the PR closes. It is skipped until you configure it in GitHub → Settings → Secrets and variables → Actions:
+
+- **Variable** `NEON_PROJECT_ID`: Neon Console → project Settings
+- **Secret** `NEON_API_KEY`: a Neon API key with access to that project
+
+Branches left over from PRs closed before setup must be deleted once by hand: Neon Console → Branches → delete the old `preview/…` entries (never the main branch).
+
 ### Schedule & score sync in production
 
 - **Admin UI:** open `/admin`, enter `ADMIN_PIN`, click **Sync schedule & scores**.

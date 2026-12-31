@@ -1,0 +1,50 @@
+name: Clean up Neon preview branch
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  delete-branch:
+    # Fork PRs cannot read secrets. Skipped entirely until NEON_PROJECT_ID is set.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.NEON_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete preview database branch
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_API: https://console.neon.tech/api/v2
+          # Passed through env, never interpolated into the script: branch names are untrusted.
+          BRANCH_NAME: preview/${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NEON_API_KEY" ]; then
+            echo "::error::NEON_API_KEY repository secret is not set"
+            exit 1
+          fi
+
+          api() {
+            curl -sS --fail-with-body --max-time 30 \
+              -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" "$@"
+          }
+
+          branches=$(api --get --data-urlencode "search=$BRANCH_NAME" \
+            "$NEON_API/projects/$NEON_PROJECT_ID/branches")
+
+          # search is a partial match, so require the exact name.
+          id=$(jq -r --arg name "$BRANCH_NAME" \
+            '.branches[] | select(.name == $name and .default != true) | .id' <<< "$branches")
+
+          if [ -z "$id" ]; then
+            echo "No Neon branch named $BRANCH_NAME; nothing to delete."
+            exit 0
+          fi
+
+          api -X DELETE "$NEON_API/projects/$NEON_PROJECT_ID/branches/$id" > /dev/null
+          echo "Deleted Neon branch $BRANCH_NAME ($id)."
