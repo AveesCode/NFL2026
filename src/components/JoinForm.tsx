@@ -8,7 +8,7 @@ import {
   registerVerifyAction,
   type ActionState,
 } from "@/app/actions";
-import { EMAIL_STORAGE_KEY, PinReveal } from "./PinReveal";
+import { PinReveal } from "./PinReveal";
 import { OtpReveal } from "./OtpReveal";
 
 const initial: ActionState = { ok: false };
@@ -20,20 +20,12 @@ type Props = {
   initialEmail?: string;
 };
 
-function readStoredEmail(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    return window.sessionStorage.getItem(EMAIL_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
 export function JoinForm({ initialMode = "register", initialEmail = "" }: Props) {
-  const [mode, setMode] = useState<Mode>(initialMode);
-  const [loginEmail, setLoginEmail] = useState(
-    () => initialEmail || readStoredEmail(),
-  );
+  // Email comes from Leave / leaveToLoginAction → /join?mode=login&email=… (SSR).
+  // Do not rely on sessionStorage in useState — SSR leaves it empty and hydration
+  // does not re-run the initializer.
+  const [mode, setMode] = useState<Mode>(initialEmail ? "login" : initialMode);
+  const [loginEmail, setLoginEmail] = useState(initialEmail);
   const [regStart, regStartAction, regStartPending] = useActionState(
     registerStartAction,
     initial,

@@ -23,7 +23,11 @@ function generateOtpCode(): string {
 }
 
 export function normalizeEmail(raw: string): string {
-  return raw.trim().toLowerCase();
+  // Strip invisible format chars (ZWSP etc.) that survive trim() and break lookups.
+  return String(raw ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim()
+    .toLowerCase();
 }
 
 export function isValidEmail(email: string): boolean {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { leaveToLoginAction } from "@/app/actions";
 
 const EMAIL_STORAGE_KEY = "nfl_auth_email";
 
@@ -41,10 +42,6 @@ export function PinReveal({
     }
   }
 
-  const loginHref = email
-    ? `/join?mode=login&email=${encodeURIComponent(email)}`
-    : "/join?mode=login";
-
   return (
     <div className="pin-reveal" role="status">
       <p className="pin-reveal__label">Your login PIN</p>
@@ -76,9 +73,16 @@ export function PinReveal({
         {copied ? "Copied" : "Copy login PIN"}
       </button>
       <p className="hint">
-        This is <strong>not</strong> the verification code. After you leave, open{" "}
-        <Link href={loginHref}>Log in</Link> and use your email + this PIN.
+        This is <strong>not</strong> the verification code. Use{" "}
+        <strong>Leave</strong> (or Log in below) so your email is carried to the login form —
+        then paste this PIN.
       </p>
+      <form action={leaveToLoginAction} className="pin-reveal__login-form">
+        {email ? <input type="hidden" name="email" value={email} /> : null}
+        <button type="submit" className="btn-ghost">
+          Log in with this email
+        </button>
+      </form>
       <Link href={continueHref} className="btn-primary pin-reveal__cta">
         Continue to games
       </Link>

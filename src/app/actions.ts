@@ -266,9 +266,32 @@ export async function resetPinVerifyAction(
   }
 }
 
+/**
+ * Leave clears the session cookie. Redirect to login with the player's email so
+ * /join?mode=login&email=… actually renders (a plain /join?email=… link while
+ * still cookied would hit join page's session redirect → /games).
+ */
 export async function leaveAction() {
+  const player = await getSessionPlayer();
+  const email = player?.email ? normalizeEmail(player.email) : "";
   await clearSessionCookie();
-  redirect("/join");
+  if (email && isValidEmail(email)) {
+    redirect(`/join?mode=login&email=${encodeURIComponent(email)}`);
+  }
+  redirect("/join?mode=login");
+}
+
+/** PinReveal "Log in" — same as Leave, but always lands on the login tab. */
+export async function leaveToLoginAction(formData: FormData) {
+  const fromForm = normalizeEmail(String(formData.get("email") ?? ""));
+  const player = await getSessionPlayer();
+  const email =
+    (player?.email ? normalizeEmail(player.email) : "") || fromForm;
+  await clearSessionCookie();
+  if (email && isValidEmail(email)) {
+    redirect(`/join?mode=login&email=${encodeURIComponent(email)}`);
+  }
+  redirect("/join?mode=login");
 }
 
 export async function savePredictionAction(
