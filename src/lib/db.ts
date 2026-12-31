@@ -567,6 +567,23 @@ export async function countRecentRateEvents(
   return Number(rows[0]?.c ?? 0);
 }
 
+export async function findPlayerById(
+  playerId: number,
+): Promise<(Player & { team_name: string }) | null> {
+  const sql = await ensureDb();
+  const rows = await sql`
+    SELECT p.id, p.display_name, p.team_id, p.session_token, p.email, p.pin_hash,
+           p.contact_verified_at, p.created_at, COALESCE(t.name, '') AS team_name
+    FROM players p
+    LEFT JOIN teams t ON t.id = p.team_id
+    WHERE p.id = ${playerId}
+    LIMIT 1
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return mapPlayerRow(row as Record<string, unknown>);
+}
+
 export async function listPlayersAdmin(): Promise<AdminPlayerRow[]> {
   const sql = await ensureDb();
   const rows = await sql`

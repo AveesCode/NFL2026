@@ -254,10 +254,30 @@ a {
   margin: 0 0 1rem;
 }
 
+.admin-players-block {
+  display: grid;
+  gap: 1.25rem;
+  margin-bottom: 1.5rem;
+}
+
+.admin-create-form,
+.admin-create-panel {
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  padding: 1rem 1.1rem;
+  background: rgba(255, 255, 255, 0.55);
+  max-width: 32rem;
+}
+
+.admin-subsection-title {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  color: var(--navy);
+}
+
 .admin-player-list {
   display: grid;
   gap: 1rem;
-  margin-bottom: 1.5rem;
 }
 
 .admin-player-card {

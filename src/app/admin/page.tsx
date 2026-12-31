@@ -15,16 +15,17 @@ export default async function AdminPage() {
       <h1>Admin — schedule, scores &amp; participants</h1>
       <p className="lede">
         Sync 2026-season playoff matchups and finished scores from nflverse, override finals, or
-        manage participants (edit team / delete bad actors). Default PIN is <code>nfl2026</code>{" "}
-        (override with <code>ADMIN_PIN</code>).
+        manage participants (create with login PIN, reset PIN, edit team, delete). Default PIN is{" "}
+        <code>nfl2026</code> (override with <code>ADMIN_PIN</code>).
       </p>
 
       <AdminSyncForm />
 
       <h2 className="admin-section-title">Participants</h2>
       <p className="hint admin-section-hint">
-        Change a player&apos;s team name (free-form, finds or creates the team) or delete them and
-        cascade their predictions. Each action requires the admin PIN.
+        Prefer <strong>Add participant</strong> when Resend/OTP is unavailable: enter email, name,
+        and team, then copy the one-time login PIN to share. You can also reset a PIN, edit team, or
+        delete. Self-join at <code>/join</code> still works. Each action requires the admin PIN.
       </p>
       <AdminPlayersForm players={players} />
 

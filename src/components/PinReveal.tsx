@@ -12,6 +12,8 @@ type Props = {
   message?: string;
   emailDelivered?: boolean;
   continueHref?: string;
+  /** Admin create/reset: copy-only, no Leave / Continue CTAs. */
+  mode?: "participant" | "admin";
 };
 
 export function PinReveal({
@@ -20,17 +22,19 @@ export function PinReveal({
   message,
   emailDelivered = false,
   continueHref = "/games",
+  mode = "participant",
 }: Props) {
   const [copied, setCopied] = useState(false);
+  const isAdmin = mode === "admin";
 
   useEffect(() => {
-    if (!email || typeof window === "undefined") return;
+    if (isAdmin || !email || typeof window === "undefined") return;
     try {
       window.sessionStorage.setItem(EMAIL_STORAGE_KEY, email);
     } catch {
       // ignore storage failures
     }
-  }, [email]);
+  }, [email, isAdmin]);
 
   async function copyPin() {
     try {
@@ -44,7 +48,7 @@ export function PinReveal({
 
   return (
     <div className="pin-reveal" role="status">
-      <p className="pin-reveal__label">Your login PIN</p>
+      <p className="pin-reveal__label">{isAdmin ? "Login PIN (share once)" : "Your login PIN"}</p>
       <p className={emailDelivered ? "form-ok" : "form-warn"}>
         {message ??
           (emailDelivered
@@ -53,10 +57,18 @@ export function PinReveal({
       </p>
       {email ? (
         <p className="hint">
-          Log in with <strong>{email}</strong> + this PIN (same email you registered).
+          {isAdmin ? (
+            <>
+              Participant logs in with <strong>{email}</strong> + this PIN.
+            </>
+          ) : (
+            <>
+              Log in with <strong>{email}</strong> + this PIN (same email you registered).
+            </>
+          )}
         </p>
       ) : null}
-      <p className="pin-reveal__code" aria-label="Your login PIN">
+      <p className="pin-reveal__code" aria-label="Login PIN">
         {pin}
       </p>
       <label className="pin-reveal__copy-label">
@@ -72,20 +84,28 @@ export function PinReveal({
       <button type="button" className="btn-ghost" onClick={copyPin}>
         {copied ? "Copied" : "Copy login PIN"}
       </button>
-      <p className="hint">
-        This is <strong>not</strong> the verification code. Use{" "}
-        <strong>Leave</strong> (or Log in below) so your email is carried to the login form —
-        then paste this PIN.
-      </p>
-      <form action={leaveToLoginAction} className="pin-reveal__login-form">
-        {email ? <input type="hidden" name="email" value={email} /> : null}
-        <button type="submit" className="btn-ghost">
-          Log in with this email
-        </button>
-      </form>
-      <Link href={continueHref} className="btn-primary pin-reveal__cta">
-        Continue to games
-      </Link>
+      {isAdmin ? (
+        <p className="hint">
+          This PIN is not emailed. Share it out of band. Refreshing or leaving this page hides it.
+        </p>
+      ) : (
+        <>
+          <p className="hint">
+            This is <strong>not</strong> the verification code. Use{" "}
+            <strong>Leave</strong> (or Log in below) so your email is carried to the login form —
+            then paste this PIN.
+          </p>
+          <form action={leaveToLoginAction} className="pin-reveal__login-form">
+            {email ? <input type="hidden" name="email" value={email} /> : null}
+            <button type="submit" className="btn-ghost">
+              Log in with this email
+            </button>
+          </form>
+          <Link href={continueHref} className="btn-primary pin-reveal__cta">
+            Continue to games
+          </Link>
+        </>
+      )}
     </div>
   );
 }
