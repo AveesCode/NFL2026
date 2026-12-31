@@ -31,7 +31,7 @@ import {
 import { easternKickoffToUtcIso } from "@/lib/nflverse";
 import { isValidEmail, normalizeEmail, startEmailOtp, verifyEmailOtp } from "@/lib/otp";
 import { generatePin, hashPin, isValidPinFormat, normalizePin, verifyPin } from "@/lib/pin";
-import { setPinFlash } from "@/lib/pin-flash";
+import { clearPinFlash, setPinFlash } from "@/lib/pin-flash";
 import { normalizeRegistrationCode } from "@/lib/registration-code";
 
 export type ActionState = {
@@ -50,6 +50,11 @@ export type ActionState = {
 
 const LOGIN_FAIL_LIMIT = 5;
 const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
+
+/** Clear one-shot PIN flash cookie (must run in a Server Action — not during RSC render). */
+export async function clearPinFlashAction(): Promise<void> {
+  await clearPinFlash();
+}
 
 /**
  * Self-register gated by an admin registration code.
