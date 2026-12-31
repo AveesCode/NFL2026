@@ -7,6 +7,7 @@ import {
   resetPinVerifyAction,
   type ActionState,
 } from "@/app/actions";
+import { OtpReveal } from "./OtpReveal";
 import { PinReveal } from "./PinReveal";
 
 const initial: ActionState = { ok: false };
@@ -19,16 +20,24 @@ export function ResetPinForm() {
   const donePin = verify.ok && verify.step === "done" ? verify.pin : undefined;
 
   if (donePin) {
-    return <PinReveal pin={donePin} message={verify.message} />;
+    return (
+      <PinReveal
+        pin={donePin}
+        message={verify.message}
+        emailDelivered={verify.emailDelivered === true}
+      />
+    );
   }
 
   if (otpEmail) {
     return (
       <form action={verifyAction} className="panel-form">
         <input type="hidden" name="email" value={otpEmail} />
-        <p className="hint">
-          Enter the code we sent to <strong>{otpEmail}</strong>.
-        </p>
+        <OtpReveal
+          code={start.otp ?? ""}
+          email={otpEmail}
+          emailDelivered={start.emailDelivered === true}
+        />
         <label>
           Verification code
           <input
@@ -39,6 +48,7 @@ export function ResetPinForm() {
             required
             autoComplete="one-time-code"
             placeholder="123456"
+            defaultValue={start.otp && start.emailDelivered === false ? start.otp : ""}
           />
         </label>
         {verify.error ? (
@@ -69,14 +79,17 @@ export function ResetPinForm() {
           autoComplete="email"
         />
       </label>
-      <p className="hint">We&apos;ll email a code so you can set a new 6-digit login PIN.</p>
+      <p className="hint">
+        We&apos;ll create a verification code (emailed when Resend works, otherwise shown on screen)
+        so you can set a new 6-digit login PIN.
+      </p>
       {start.error ? (
         <p className="form-error" role="alert">
           {start.error}
         </p>
       ) : null}
       <button type="submit" disabled={startPending} className="btn-primary">
-        {startPending ? "Sending…" : "Send reset code"}
+        {startPending ? "Creating code…" : "Get reset code"}
       </button>
       <p className="hint">
         <Link href="/join">Back to join</Link>

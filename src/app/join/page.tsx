@@ -10,8 +10,9 @@ export default async function JoinPage() {
     <section className="panel">
       <h1>Join</h1>
       <p className="lede">
-        Register with your work email (we verify ownership), pick a display name and team, then get
-        a 6-digit login PIN. Already registered? Log in with email + PIN.
+        Register with your email, pick a display name and team, verify with a code, then get a
+        6-digit login PIN. Codes are emailed when Resend is configured; otherwise they appear on
+        screen. Already registered? Log in with email + PIN.
       </p>
       <JoinForm />
     </section>

@@ -6,7 +6,7 @@ Web app for teams and members to predict NFL playoff game scores. Picks lock at 
 
 - Next.js (App Router) + TypeScript + Tailwind
 - Postgres via Neon serverless driver (`@neondatabase/serverless`) — works on Vercel
-- Participant auth: email OTP (Resend) + 6-digit login PIN (bcrypt-hashed); httpOnly session cookie after login
+- Participant auth: email identity + 6-digit login PIN (bcrypt-hashed); OTP/PIN shown on screen; Resend email optional
 - Admin PIN (`ADMIN_PIN`) for schedule/scores and participant tools
 
 ## Environment variables
@@ -16,48 +16,47 @@ Web app for teams and members to predict NFL playoff game scores. Picks lock at 
 | `DATABASE_URL` | **Yes** | Postgres connection string (Neon / Vercel Postgres). Tables create on first request (no demo game seed). |
 | `ADMIN_PIN` | No | PIN for `/admin` (schedule sync, scores, edit/delete participants). Default: `nfl2026` (change for any shared URL). |
 | `CRON_SECRET` | For cron | Bearer token for `GET`/`POST` `/api/cron/sync-schedule`. Set in Vercel so daily cron can run. |
-| `RESEND_API_KEY` | **For auth** | Resend API key for verification codes and PIN delivery emails. |
-| `EMAIL_FROM` | **For auth** | From-address (e.g. `NFL Challenge <onboarding@resend.dev>` while testing, or a verified domain). |
+| `AUTH_DELIVERY` | No | `auto` (default) = try Resend then fall back to on-screen codes; `screen` = never send email. |
+| `RESEND_API_KEY` | Optional | Resend API key. If missing/fails, OTP and PIN still appear in the UI. |
+| `EMAIL_FROM` | Optional | Resend from-address on a **verified custom domain** (free domains like gmail.com cannot be used as FROM). |
 | `AUTH_PEPPER` | Optional | Extra server-side pepper mixed into PIN/OTP hashes. Generate once; store only in Vercel. |
 
 Copy `.env.example` → `.env.local` for local development. On Vercel, set the same vars in Project → Settings → Environment Variables.
 
-Session cookies use an httpOnly `nfl_challenge_session` token stored in Postgres (`players.session_token`). Cookie-era players (no email/PIN) keep working until they leave; **new** registrations require verified email + PIN.
+Session cookies use an httpOnly `nfl_challenge_session` token stored in Postgres (`players.session_token`). Cookie-era players (no email/PIN) keep working until they leave; **new** registrations require email + OTP + PIN (OTP can be on-screen only).
 
 ## Quick start (local)
 
 1. Create a free [Neon](https://neon.tech) project (or any Postgres) and copy the connection string.
-2. Create a free [Resend](https://resend.com) account and API key (see Resend setup below).
-3. Configure env and run:
+2. Configure env and run (**Resend not required**):
 
 ```bash
 npm install
 cp .env.example .env.local
-# set DATABASE_URL, RESEND_API_KEY, EMAIL_FROM, optionally ADMIN_PIN / AUTH_PEPPER
+# set DATABASE_URL; leave RESEND_API_KEY empty (or AUTH_DELIVERY=screen)
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-### Demo flow
+### Demo flow (no email)
 
-1. **Join** — register with email → OTP → save 6-digit PIN (also emailed); or **Log in** with email + PIN
-2. **Games** — enter away/home scores; locked games cannot be edited
+1. **Join** — register with any email → OTP shown on screen → enter it → save 6-digit PIN on screen → Games
+2. **Log in** later with email + PIN; **Reset PIN** also shows OTP on screen when email is unavailable
 3. **Admin** — sync schedule & scores; manage participants (change team / delete); override finals
 4. **Leaderboard** — ranked by points (5 per exact hit)
 
 There is **no demo seed**. The games list stays empty until nflverse publishes 2026-season playoff rows (Jan–Feb **2027**). Use **Admin → Sync schedule & scores** (or the daily cron) to upsert matchups/kickoffs, auto-fill finished scores when DB scores are empty, and **remove any leftover placeholder** rows (`external_game_id` null).
 
-## Resend setup (participant email)
+## Resend setup (optional email delivery)
+
+Register/reset **always succeed** without email. Resend only adds inbox delivery when it works.
 
 1. Sign up at [resend.com](https://resend.com) and create an API key.
-2. For early testing, set `EMAIL_FROM` to something like `NFL Challenge <onboarding@resend.dev>` (Resend’s shared sender; may only deliver to your own signup email).
-3. For production, add and verify your domain in Resend, then set `EMAIL_FROM` to an address on that domain (e.g. `NFL Challenge <noreply@yourdomain.com>`).
-4. In Vercel → Project → Settings → Environment Variables, add:
-   - `RESEND_API_KEY` = your API key
-   - `EMAIL_FROM` = the from-address above
-   - Optional: `AUTH_PEPPER` = a long random string
-5. Redeploy so serverless functions pick up the new env vars.
+2. **You cannot verify free domains** (gmail.com, yahoo.com, etc.) as a FROM address. Use Resend’s `onboarding@resend.dev` for limited testing, or add/verify **your own custom domain**.
+3. Set `EMAIL_FROM` to that verified address (e.g. `NFL Challenge <noreply@yourdomain.com>`).
+4. Vercel env: `RESEND_API_KEY`, `EMAIL_FROM`. To force screen-only: `AUTH_DELIVERY=screen` (or omit Resend keys).
+5. If Resend returns domain errors, the UI still shows OTP/PIN with “Email not sent — copy this code”.
 
 ## Deploy on Vercel
 
@@ -67,9 +66,9 @@ See the checklist: ask your Project for `docs/vercel-deploy.md`, or follow:
 2. Add a **Neon** / **Postgres** store (Vercel Storage → Create Database → Neon) and link it so `DATABASE_URL` is set, **or** paste a Neon `DATABASE_URL` manually
 3. Set `ADMIN_PIN` to a private value
 4. Set `CRON_SECRET` to a long random string (enables daily schedule sync at 15:00 UTC)
-5. Set `RESEND_API_KEY` and `EMAIL_FROM` (required for register / reset PIN)
+5. Optional: `RESEND_API_KEY` + `EMAIL_FROM` (verified custom domain) for inbox delivery; or `AUTH_DELIVERY=screen`
 6. Optional: set `AUTH_PEPPER`
-7. Deploy — URL will be like `https://nfl2026-<team>.vercel.app` (or your custom domain)
+7. Deploy — URL will be like `https://nfl-2026-supersolar.vercel.app` (or your custom domain)
 
 ### Schedule & score sync in production
 
@@ -78,7 +77,7 @@ See the checklist: ask your Project for `docs/vercel-deploy.md`, or follow:
 - **Manual curl:**
 
 ```bash
-curl -X POST "https://nfl-2026-omega.vercel.app/api/cron/sync-schedule" \
+curl -X POST "https://nfl-2026-supersolar.vercel.app/api/cron/sync-schedule" \
   -H "Authorization: Bearer $CRON_SECRET"
 ```
 
