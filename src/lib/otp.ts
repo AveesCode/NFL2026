@@ -1,11 +1,11 @@
 import { createHash, randomInt } from "node:crypto";
 import {
-  consumeAuthChallenge,
   countRecentRateEvents,
   createAuthChallenge,
   findOpenAuthChallenge,
   incrementChallengeAttempts,
   recordRateEvent,
+  tryConsumeAuthChallenge,
 } from "./db";
 
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -86,6 +86,10 @@ export async function verifyEmailOtp(params: {
     throw new Error("Incorrect code. Try again.");
   }
 
-  await consumeAuthChallenge(challenge.id);
+  // Atomic claim — only one concurrent verify may proceed to issue a PIN.
+  const claimed = await tryConsumeAuthChallenge(challenge.id);
+  if (!claimed) {
+    throw new Error("That code was already used. Request a new one.");
+  }
   return { meta: challenge.meta };
 }

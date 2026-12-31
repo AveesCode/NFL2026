@@ -14,16 +14,24 @@ export function generatePin(): string {
   return String(randomInt(0, 1_000_000)).padStart(PIN_LENGTH, "0");
 }
 
+/** Strip whitespace / formatting so pasted PINs still match. */
+export function normalizePin(raw: string): string {
+  return String(raw ?? "").replace(/\D/g, "");
+}
+
 export function isValidPinFormat(pin: string): boolean {
   return new RegExp(`^\\d{${PIN_LENGTH}}$`).test(pin);
 }
 
 export async function hashPin(pin: string): Promise<string> {
-  if (!isValidPinFormat(pin)) throw new Error("PIN must be 6 digits.");
-  return bcrypt.hash(peppered(pin), BCRYPT_ROUNDS);
+  const normalized = normalizePin(pin);
+  if (!isValidPinFormat(normalized)) throw new Error("PIN must be 6 digits.");
+  return bcrypt.hash(peppered(normalized), BCRYPT_ROUNDS);
 }
 
 export async function verifyPin(pin: string, pinHash: string): Promise<boolean> {
-  if (!isValidPinFormat(pin)) return false;
-  return bcrypt.compare(peppered(pin), pinHash);
+  const normalized = normalizePin(pin);
+  if (!isValidPinFormat(normalized)) return false;
+  if (!pinHash) return false;
+  return bcrypt.compare(peppered(normalized), pinHash);
 }

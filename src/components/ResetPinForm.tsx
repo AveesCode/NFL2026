@@ -57,8 +57,11 @@ export function ResetPinForm() {
           </p>
         ) : null}
         <button type="submit" disabled={verifyPending} className="btn-primary">
-          {verifyPending ? "Resetting…" : "Verify & get new PIN"}
+          {verifyPending ? "Resetting…" : "Verify & get new login PIN"}
         </button>
+        <p className="hint">
+          Next you&apos;ll get a <strong>login PIN</strong> — different from this verification code.
+        </p>
         <p className="hint">
           <Link href="/join">Back to join</Link>
         </p>

@@ -26,7 +26,7 @@ import {
 } from "@/lib/db";
 import { easternKickoffToUtcIso } from "@/lib/nflverse";
 import { isValidEmail, normalizeEmail, startEmailOtp, verifyEmailOtp } from "@/lib/otp";
-import { generatePin, hashPin, isValidPinFormat, verifyPin } from "@/lib/pin";
+import { generatePin, hashPin, isValidPinFormat, normalizePin, verifyPin } from "@/lib/pin";
 
 export type ActionState = {
   ok: boolean;
@@ -116,6 +116,11 @@ export async function registerVerifyAction(
       teamName,
       pinHash,
     });
+    // Ensure the PIN we show is the one stored (guards against races / write failures).
+    const stored = await findPlayerByEmail(email);
+    if (!stored?.pin_hash || !(await verifyPin(pin, stored.pin_hash))) {
+      return { ok: false, error: "PIN save failed. Please try registering again." };
+    }
     await setSessionCookie(player.session_token);
     const delivery = await sendPinEmail(email, pin, "new");
     return {
@@ -125,8 +130,8 @@ export async function registerVerifyAction(
       email,
       emailDelivered: delivery.sent,
       message: delivery.sent
-        ? "Registered. Save your PIN — it was also emailed to you."
-        : "Registered. Email not sent — copy and save this PIN.",
+        ? "Registered. Save your login PIN (not the verification code) — it was also emailed."
+        : "Registered. Email not sent — copy and save this login PIN (not the verification code).",
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Verification failed." };
@@ -138,7 +143,7 @@ export async function loginAction(
   formData: FormData,
 ): Promise<ActionState> {
   const email = normalizeEmail(String(formData.get("email") ?? ""));
-  const pin = String(formData.get("pin") ?? "").trim();
+  const pin = normalizePin(String(formData.get("pin") ?? ""));
 
   if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
   if (!isValidPinFormat(pin)) return { ok: false, error: "PIN must be 6 digits." };
@@ -159,7 +164,11 @@ export async function loginAction(
     const ok = await verifyPin(pin, player.pin_hash);
     if (!ok) {
       await recordRateEvent(failKey);
-      return { ok: false, error: "Incorrect PIN." };
+      return {
+        ok: false,
+        error:
+          "Incorrect PIN. Use your 6-digit login PIN (not the verification code). Reset again if needed.",
+      };
     }
 
     const token = await rotatePlayerSession(player.id);
@@ -221,6 +230,14 @@ export async function resetPinVerifyAction(
     const pin = generatePin();
     const pinHash = await hashPin(pin);
     await updatePlayerPinHash(player.id, pinHash);
+    // Re-read and verify so the on-screen PIN always matches pin_hash (double-submit race guard).
+    const stored = await findPlayerByEmail(email);
+    if (!stored?.pin_hash || !(await verifyPin(pin, stored.pin_hash))) {
+      return {
+        ok: false,
+        error: "PIN save conflict — another reset may have finished first. Request a new code.",
+      };
+    }
     const token = await rotatePlayerSession(player.id);
     await setSessionCookie(token);
     const delivery = await sendPinEmail(email, pin, "reset");
@@ -231,8 +248,8 @@ export async function resetPinVerifyAction(
       email,
       emailDelivered: delivery.sent,
       message: delivery.sent
-        ? "PIN reset. Save your new PIN — it was also emailed to you."
-        : "PIN reset. Email not sent — copy and save this PIN.",
+        ? "PIN reset. Save your new login PIN (not the verification code) — it was also emailed."
+        : "PIN reset. Email not sent — copy this login PIN (not the verification code).",
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Reset failed." };
