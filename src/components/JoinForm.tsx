@@ -20,10 +20,10 @@ type Props = {
   initialEmail?: string;
 };
 
-export function JoinForm({ initialMode = "register", initialEmail = "" }: Props) {
+export function JoinForm({ initialMode = "login", initialEmail = "" }: Props) {
   // Email comes from Leave / leaveToLoginAction → /join?mode=login&email=… (SSR).
   // Do not rely on sessionStorage in useState — SSR leaves it empty and hydration
-  // does not re-run the initializer.
+  // does not re-run the initializer. Default tab is Log in; Register only when chosen.
   const [mode, setMode] = useState<Mode>(initialEmail ? "login" : initialMode);
   const [loginEmail, setLoginEmail] = useState(initialEmail);
   const [regStart, regStartAction, regStartPending] = useActionState(
@@ -52,16 +52,7 @@ export function JoinForm({ initialMode = "register", initialEmail = "" }: Props)
 
   return (
     <div className="auth-panel">
-      <div className="auth-tabs" role="tablist" aria-label="Join options">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "register"}
-          className={mode === "register" ? "auth-tab auth-tab--active" : "auth-tab"}
-          onClick={() => setMode("register")}
-        >
-          Register
-        </button>
+      <div className="auth-tabs" role="tablist" aria-label="Login or register">
         <button
           type="button"
           role="tab"
@@ -70,6 +61,15 @@ export function JoinForm({ initialMode = "register", initialEmail = "" }: Props)
           onClick={() => setMode("login")}
         >
           Log in
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "register"}
+          className={mode === "register" ? "auth-tab auth-tab--active" : "auth-tab"}
+          onClick={() => setMode("register")}
+        >
+          Register
         </button>
       </div>
 

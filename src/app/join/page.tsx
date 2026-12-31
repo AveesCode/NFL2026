@@ -9,17 +9,18 @@ export default async function JoinPage({ searchParams }: { searchParams: SearchP
   if (player) redirect("/games");
 
   const params = await searchParams;
-  const initialMode = params.mode === "login" ? "login" : "register";
+  // Default to Log in; only open Register when explicitly requested.
+  const initialMode = params.mode === "register" ? "register" : "login";
   const initialEmail = typeof params.email === "string" ? params.email : "";
 
   return (
     <section className="panel">
       <h1>Login/Join</h1>
       <p className="lede">
-        Register with your email, pick a display name and team, verify with a code, then get a
-        6-digit login PIN. Codes are emailed when Resend is configured; otherwise they appear on
-        screen. Already registered? Use the <strong>Log in</strong> tab with the same email + login
-        PIN (or Reset Login PIN if you forgot it).
+        Log in with your email and 6-digit login PIN. New here? Switch to the{" "}
+        <strong>Register</strong> tab to verify your email, pick a name and team, then get a PIN.
+        Codes are emailed when Resend is configured; otherwise they appear on screen. Forgot PIN?{" "}
+        Use Reset Login PIN.
       </p>
       <JoinForm initialMode={initialMode} initialEmail={initialEmail} />
     </section>
