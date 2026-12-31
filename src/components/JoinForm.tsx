@@ -189,8 +189,7 @@ export function JoinForm({ initialMode = "register", initialEmail = "" }: Props)
           </label>
           <p className="hint">
             Use the <strong>same email</strong> you registered with and your 6-digit{" "}
-            <strong>login PIN</strong> (not the verification code). Forgot PIN?{" "}
-            <Link href="/join/reset">Reset it</Link>.
+            <strong>login PIN</strong> (not the verification code).
           </p>
           {login.error ? (
             <p className="form-error" role="alert">
@@ -200,6 +199,10 @@ export function JoinForm({ initialMode = "register", initialEmail = "" }: Props)
           <button type="submit" disabled={loginPending} className="btn-primary">
             {loginPending ? "Signing in…" : "Log in"}
           </button>
+          <p className="hint">
+            Forgot your PIN?{" "}
+            <Link href="/join/reset">Reset Login PIN</Link>
+          </p>
         </form>
       )}
     </div>
