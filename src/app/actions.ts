@@ -31,7 +31,7 @@ import {
 import { easternKickoffToUtcIso } from "@/lib/nflverse";
 import { isValidEmail, normalizeEmail, startEmailOtp, verifyEmailOtp } from "@/lib/otp";
 import { generatePin, hashPin, isValidPinFormat, normalizePin, verifyPin } from "@/lib/pin";
-import { clearPinFlash, setPinFlash } from "@/lib/pin-flash";
+import { clearPinFlash, getPinFlash, setPinFlash } from "@/lib/pin-flash";
 import { normalizeRegistrationCode } from "@/lib/registration-code";
 
 export type ActionState = {
@@ -51,9 +51,30 @@ export type ActionState = {
 const LOGIN_FAIL_LIMIT = 5;
 const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
 
-/** Clear one-shot PIN flash cookie (must run in a Server Action — not during RSC render). */
-export async function clearPinFlashAction(): Promise<void> {
+/**
+ * After /join/pin: activate the deferred session and go to games.
+ * Session is intentionally NOT set until the user acknowledges the PIN.
+ */
+export async function continueAfterPinFlashAction() {
+  const flash = await getPinFlash();
+  if (!flash) {
+    redirect("/join?mode=login");
+  }
+  await setSessionCookie(flash.sessionToken);
   await clearPinFlash();
+  redirect("/games");
+}
+
+/** After /join/pin: drop flash (no session) and open login with email prefilled. */
+export async function pinFlashToLoginAction() {
+  const flash = await getPinFlash();
+  const email = flash?.email && isValidEmail(flash.email) ? flash.email : "";
+  await clearPinFlash();
+  await clearSessionCookie();
+  if (email) {
+    redirect(`/join?mode=login&email=${encodeURIComponent(email)}`);
+  }
+  redirect("/join?mode=login");
 }
 
 /**
@@ -131,10 +152,15 @@ export async function registerWithCodeAction(
       ? "Registered. Save your 6-digit login PIN — it was also emailed."
       : "Registered. Copy and save this 6-digit login PIN — you need it to log in.";
 
-    // Flash PIN then redirect to /join/pin. Setting the session cookie and staying on
-    // /join used to revalidate → redirect(/games), so PinReveal never appeared.
-    await setPinFlash({ pin, email, message, emailDelivered });
-    await setSessionCookie(player.session_token);
+    // Defer session until user acknowledges PIN on /join/pin.
+    // Setting the session first caused /join?mode=login → /games when flash was missing.
+    await setPinFlash({
+      pin,
+      email,
+      message,
+      emailDelivered,
+      sessionToken: player.session_token,
+    });
     redirectToPin = true;
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not register." };
@@ -269,9 +295,14 @@ export async function resetPinVerifyAction(
       ? "PIN reset. Save your new login PIN (not the verification code) — it was also emailed."
       : "PIN reset. Email not sent — copy this login PIN (not the verification code).";
 
-    // Same as register: avoid /join/reset session redirect skipping PinReveal.
-    await setPinFlash({ pin, email, message, emailDelivered });
-    await setSessionCookie(token);
+    // Defer session until /join/pin acknowledge — same failure mode as register.
+    await setPinFlash({
+      pin,
+      email,
+      message,
+      emailDelivered,
+      sessionToken: token,
+    });
     redirectToPin = true;
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Reset failed." };

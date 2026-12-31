@@ -8,6 +8,8 @@ export type PinFlashPayload = {
   email: string;
   message: string;
   emailDelivered: boolean;
+  /** Session token to activate only after the user acknowledges the PIN. */
+  sessionToken: string;
 };
 
 function cookieBase() {
@@ -19,27 +21,49 @@ function cookieBase() {
   };
 }
 
+function encodePayload(payload: PinFlashPayload): string {
+  // base64url avoids cookie/encoding footguns (encodeURIComponent + Next decode races).
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
 function parsePayload(raw: string): PinFlashPayload | null {
+  const candidates = [raw];
   try {
-    const decoded = decodeURIComponent(raw);
-    const parsed = JSON.parse(decoded) as Partial<PinFlashPayload>;
-    if (
-      typeof parsed.pin !== "string" ||
-      !/^\d{6}$/.test(parsed.pin) ||
-      typeof parsed.email !== "string" ||
-      typeof parsed.message !== "string"
-    ) {
-      return null;
-    }
-    return {
-      pin: parsed.pin,
-      email: parsed.email,
-      message: parsed.message,
-      emailDelivered: parsed.emailDelivered === true,
-    };
+    candidates.push(decodeURIComponent(raw));
   } catch {
-    return null;
+    // ignore
   }
+  try {
+    candidates.push(Buffer.from(raw, "base64url").toString("utf8"));
+  } catch {
+    // ignore
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Partial<PinFlashPayload>;
+      if (
+        typeof parsed.pin !== "string" ||
+        !/^\d{6}$/.test(parsed.pin) ||
+        typeof parsed.email !== "string" ||
+        typeof parsed.message !== "string" ||
+        typeof parsed.sessionToken !== "string" ||
+        parsed.sessionToken.length < 8
+      ) {
+        continue;
+      }
+      return {
+        pin: parsed.pin,
+        email: parsed.email,
+        message: parsed.message,
+        emailDelivered: parsed.emailDelivered === true,
+        sessionToken: parsed.sessionToken,
+      };
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 /** Write flash from a Server Action only (never from a Server Component). */
@@ -47,8 +71,11 @@ export async function setPinFlash(payload: PinFlashPayload): Promise<void> {
   if (!/^\d{6}$/.test(payload.pin)) {
     throw new Error("PIN flash requires a 6-digit PIN.");
   }
+  if (!payload.sessionToken || payload.sessionToken.length < 8) {
+    throw new Error("PIN flash requires a session token.");
+  }
   const jar = await cookies();
-  jar.set(PIN_FLASH_COOKIE, encodeURIComponent(JSON.stringify(payload)), {
+  jar.set(PIN_FLASH_COOKIE, encodePayload(payload), {
     ...cookieBase(),
     maxAge: 60 * 10, // 10 minutes
   });
@@ -56,7 +83,7 @@ export async function setPinFlash(payload: PinFlashPayload): Promise<void> {
 
 /**
  * Read-only — safe in Server Components.
- * Do NOT clear here: Next.js forbids cookies().set in RSC render (crashes /join/pin).
+ * Do NOT clear here: Next.js forbids cookies().set in RSC render.
  */
 export async function getPinFlash(): Promise<PinFlashPayload | null> {
   const jar = await cookies();
