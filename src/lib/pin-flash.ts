@@ -19,28 +19,10 @@ function cookieBase() {
   };
 }
 
-export async function setPinFlash(payload: PinFlashPayload): Promise<void> {
-  if (!/^\d{6}$/.test(payload.pin)) {
-    throw new Error("PIN flash requires a 6-digit PIN.");
-  }
-  const jar = await cookies();
-  jar.set(PIN_FLASH_COOKIE, JSON.stringify(payload), {
-    ...cookieBase(),
-    maxAge: 60 * 10, // 10 minutes
-  });
-}
-
-/** Read and clear the flash (one-shot). */
-export async function takePinFlash(): Promise<PinFlashPayload | null> {
-  const jar = await cookies();
-  const raw = jar.get(PIN_FLASH_COOKIE)?.value;
-  jar.set(PIN_FLASH_COOKIE, "", {
-    ...cookieBase(),
-    maxAge: 0,
-  });
-  if (!raw) return null;
+function parsePayload(raw: string): PinFlashPayload | null {
   try {
-    const parsed = JSON.parse(raw) as Partial<PinFlashPayload>;
+    const decoded = decodeURIComponent(raw);
+    const parsed = JSON.parse(decoded) as Partial<PinFlashPayload>;
     if (
       typeof parsed.pin !== "string" ||
       !/^\d{6}$/.test(parsed.pin) ||
@@ -58,4 +40,36 @@ export async function takePinFlash(): Promise<PinFlashPayload | null> {
   } catch {
     return null;
   }
+}
+
+/** Write flash from a Server Action only (never from a Server Component). */
+export async function setPinFlash(payload: PinFlashPayload): Promise<void> {
+  if (!/^\d{6}$/.test(payload.pin)) {
+    throw new Error("PIN flash requires a 6-digit PIN.");
+  }
+  const jar = await cookies();
+  jar.set(PIN_FLASH_COOKIE, encodeURIComponent(JSON.stringify(payload)), {
+    ...cookieBase(),
+    maxAge: 60 * 10, // 10 minutes
+  });
+}
+
+/**
+ * Read-only — safe in Server Components.
+ * Do NOT clear here: Next.js forbids cookies().set in RSC render (crashes /join/pin).
+ */
+export async function getPinFlash(): Promise<PinFlashPayload | null> {
+  const jar = await cookies();
+  const raw = jar.get(PIN_FLASH_COOKIE)?.value;
+  if (!raw) return null;
+  return parsePayload(raw);
+}
+
+/** Clear flash — call only from a Server Action or Route Handler. */
+export async function clearPinFlash(): Promise<void> {
+  const jar = await cookies();
+  jar.set(PIN_FLASH_COOKIE, "", {
+    ...cookieBase(),
+    maxAge: 0,
+  });
 }
