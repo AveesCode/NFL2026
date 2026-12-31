@@ -28,28 +28,6 @@ function isLocalPostgresUrl(url: string): boolean {
   }
 }
 
-/** Neon-compatible tagged template over node-postgres (local integration tests). */
-function createPgTaggedSql(connectionString: string): Sql {
-  // Lazy require so production Neon deploys do not need `pg` at runtime.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { Pool } = require("pg") as typeof import("pg");
-  const pool = new Pool({ connectionString });
-  const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
-    let text = "";
-    const params: unknown[] = [];
-    for (let i = 0; i < strings.length; i++) {
-      text += strings[i];
-      if (i < values.length) {
-        params.push(values[i]);
-        text += `$${params.length}`;
-      }
-    }
-    const result = await pool.query(text, params);
-    return result.rows;
-  }) as Sql;
-  return sql;
-}
-
 function getSql(): Sql {
   const url = process.env.DATABASE_URL;
   if (!url) {
@@ -58,7 +36,14 @@ function getSql(): Sql {
     );
   }
   if (!sqlInstance) {
-    sqlInstance = isLocalPostgresUrl(url) ? createPgTaggedSql(url) : neon(url);
+    if (isLocalPostgresUrl(url)) {
+      // Dynamic import path kept out of the Neon production graph.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { createPgTaggedSql } = require("./db-local-pg") as typeof import("./db-local-pg");
+      sqlInstance = createPgTaggedSql(url);
+    } else {
+      sqlInstance = neon(url);
+    }
   }
   return sqlInstance;
 }

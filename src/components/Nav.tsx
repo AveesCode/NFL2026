@@ -17,7 +17,6 @@ export function Nav({ playerName, teamName }: Props) {
       <nav className="site-nav" aria-label="Primary">
         <Link href="/games">Games</Link>
         <Link href="/leaderboard">Leaderboard</Link>
-        <Link href="/admin">Admin</Link>
         {playerName ? (
           <form action={leaveAction} className="session-chip">
             <span>
@@ -29,7 +28,7 @@ export function Nav({ playerName, teamName }: Props) {
         ) : (
           <>
             <Link href="/join" className="nav-cta">
-              Join
+              Login/Join
             </Link>
             <Link href="/join/reset" className="nav-muted">
               Reset PIN
