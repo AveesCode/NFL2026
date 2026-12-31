@@ -11,7 +11,8 @@ export function Nav({ playerName, teamName }: Props) {
     <header className="site-header">
       <div className="site-header__brand">
         <Link href="/" className="brand-mark">
-          NFL 2026<span>Prediction Challenge</span>
+          NFL 2026-27 PREDICTION CHALLENGE
+          <span className="brand-mark__powered">Powered by Super SOLAR</span>
         </Link>
       </div>
       <nav className="site-nav" aria-label="Primary">
@@ -26,14 +27,9 @@ export function Nav({ playerName, teamName }: Props) {
             <button type="submit">Leave</button>
           </form>
         ) : (
-          <>
-            <Link href="/join" className="nav-cta">
-              Login/Join
-            </Link>
-            <Link href="/join/reset" className="nav-muted">
-              Reset PIN
-            </Link>
-          </>
+          <Link href="/join" className="nav-cta">
+            Login/Join
+          </Link>
         )}
       </nav>
     </header>

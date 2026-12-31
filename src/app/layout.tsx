@@ -17,7 +17,7 @@ const body = Source_Sans_3({
 });
 
 export const metadata: Metadata = {
-  title: "NFL 2026 Prediction Challenge",
+  title: "NFL 2026-27 Prediction Challenge",
   description:
     "Register with email, pick playoff scores with your team, lock at kickoff, and climb the leaderboard — 5 points for exact winner + score.",
 };
