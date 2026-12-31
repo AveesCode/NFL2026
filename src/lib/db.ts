@@ -453,6 +453,21 @@ export async function consumeAuthChallenge(id: number): Promise<void> {
   `;
 }
 
+/**
+ * Atomically claim an open challenge. Returns false if another request already consumed it
+ * (prevents double-submit races that issue two different PINs).
+ */
+export async function tryConsumeAuthChallenge(id: number): Promise<boolean> {
+  const sql = await ensureDb();
+  const rows = await sql`
+    UPDATE auth_challenges
+    SET consumed_at = NOW()
+    WHERE id = ${id} AND consumed_at IS NULL
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
 export async function recordRateEvent(bucketKey: string): Promise<void> {
   const sql = await ensureDb();
   await sql`
