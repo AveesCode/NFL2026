@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+const EMAIL_STORAGE_KEY = "nfl_auth_email";
 
 type Props = {
   pin: string;
+  email?: string;
   message?: string;
   emailDelivered?: boolean;
   continueHref?: string;
@@ -12,11 +15,21 @@ type Props = {
 
 export function PinReveal({
   pin,
+  email,
   message,
   emailDelivered = false,
   continueHref = "/games",
 }: Props) {
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!email || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(EMAIL_STORAGE_KEY, email);
+    } catch {
+      // ignore storage failures
+    }
+  }, [email]);
 
   async function copyPin() {
     try {
@@ -28,6 +41,10 @@ export function PinReveal({
     }
   }
 
+  const loginHref = email
+    ? `/join?mode=login&email=${encodeURIComponent(email)}`
+    : "/join?mode=login";
+
   return (
     <div className="pin-reveal" role="status">
       <p className="pin-reveal__label">Your login PIN</p>
@@ -37,10 +54,14 @@ export function PinReveal({
             ? "Save this login PIN — you will need it to sign in later."
             : "Email not sent — copy and save this login PIN.")}
       </p>
+      {email ? (
+        <p className="hint">
+          Log in with <strong>{email}</strong> + this PIN (same email you registered).
+        </p>
+      ) : null}
       <p className="pin-reveal__code" aria-label="Your login PIN">
         {pin}
       </p>
-      {/* Selectable field — avoids letter-spacing copy quirks on some browsers */}
       <label className="pin-reveal__copy-label">
         Copyable PIN
         <input
@@ -55,8 +76,8 @@ export function PinReveal({
         {copied ? "Copied" : "Copy login PIN"}
       </button>
       <p className="hint">
-        This is <strong>not</strong> the verification code from the previous step. Use{" "}
-        <strong>email + this 6-digit login PIN</strong> on the Log in tab.
+        This is <strong>not</strong> the verification code. After you leave, open{" "}
+        <Link href={loginHref}>Log in</Link> and use your email + this PIN.
       </p>
       <Link href={continueHref} className="btn-primary pin-reveal__cta">
         Continue to games
@@ -64,3 +85,5 @@ export function PinReveal({
     </div>
   );
 }
+
+export { EMAIL_STORAGE_KEY };

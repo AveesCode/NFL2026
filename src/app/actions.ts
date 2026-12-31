@@ -156,9 +156,19 @@ export async function loginAction(
     }
 
     const player = await findPlayerByEmail(email);
-    if (!player?.pin_hash) {
+    if (!player) {
       await recordRateEvent(failKey);
-      return { ok: false, error: "No account with that email. Register first." };
+      return {
+        ok: false,
+        error: "No account with that email. Register first (use the same email you joined with).",
+      };
+    }
+    if (!player.pin_hash) {
+      await recordRateEvent(failKey);
+      return {
+        ok: false,
+        error: "That email has no login PIN yet. Register again to create one, or contact an admin.",
+      };
     }
 
     const ok = await verifyPin(pin, player.pin_hash);
