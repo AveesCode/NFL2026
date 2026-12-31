@@ -151,7 +151,7 @@ function PlayerRow({ player }: { player: AdminPlayerRow }) {
             onClick={(e) => {
               if (
                 !confirm(
-                  `Issue a new login PIN for ${player.display_name}? Their old PIN will stop working.`,
+                  `Issue a new login PIN for ${player.display_name}? Their old PIN will stop working. Copy the new PIN from the next screen and share it.`,
                 )
               ) {
                 e.preventDefault();

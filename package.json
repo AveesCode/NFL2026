@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint src --max-warnings 0",
-    "test": "tsx --test src/lib/pin.test.ts src/lib/otp.test.ts src/lib/registration-code.test.ts src/lib/auth-flow.integration.test.ts",
+    "test": "tsx --test src/lib/pin.test.ts src/lib/otp.test.ts src/lib/registration-code.test.ts src/lib/pin-flash.test.ts src/lib/auth-flow.integration.test.ts",
     "db:reset": "echo 'Reset by dropping tables in your Postgres console, or create a fresh Neon database.'"
   },
   "dependencies": {

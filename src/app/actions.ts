@@ -31,6 +31,7 @@ import {
 import { easternKickoffToUtcIso } from "@/lib/nflverse";
 import { isValidEmail, normalizeEmail, startEmailOtp, verifyEmailOtp } from "@/lib/otp";
 import { generatePin, hashPin, isValidPinFormat, normalizePin, verifyPin } from "@/lib/pin";
+import { setPinFlash } from "@/lib/pin-flash";
 import { normalizeRegistrationCode } from "@/lib/registration-code";
 
 export type ActionState = {
@@ -76,6 +77,7 @@ export async function registerWithCodeAction(
     return { ok: false, error: "Name or team is too long." };
   }
 
+  let redirectToPin = false;
   try {
     const existing = await findPlayerByEmail(email);
     if (existing?.pin_hash) {
@@ -110,22 +112,31 @@ export async function registerWithCodeAction(
     if (!stored?.pin_hash || !(await verifyPin(pin, stored.pin_hash))) {
       return { ok: false, error: "PIN save failed. Please try registering again with a new code." };
     }
+
+    // Optional Resend — never block or skip PIN reveal if it fails.
+    let emailDelivered = false;
+    try {
+      const delivery = await sendPinEmail(email, pin, "new");
+      emailDelivered = delivery.sent;
+    } catch {
+      emailDelivered = false;
+    }
+
+    const message = emailDelivered
+      ? "Registered. Save your 6-digit login PIN — it was also emailed."
+      : "Registered. Copy and save this 6-digit login PIN — you need it to log in.";
+
+    // Flash PIN then redirect to /join/pin. Setting the session cookie and staying on
+    // /join used to revalidate → redirect(/games), so PinReveal never appeared.
+    await setPinFlash({ pin, email, message, emailDelivered });
     await setSessionCookie(player.session_token);
-    // Optional Resend if configured — not required; PIN always shown on screen.
-    const delivery = await sendPinEmail(email, pin, "new");
-    return {
-      ok: true,
-      step: "done",
-      pin,
-      email,
-      emailDelivered: delivery.sent,
-      message: delivery.sent
-        ? "Registered. Save your 6-digit login PIN — it was also emailed."
-        : "Registered. Copy and save this 6-digit login PIN — you need it to log in.",
-    };
+    redirectToPin = true;
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not register." };
   }
+  // redirect() throws; must stay outside try/catch.
+  if (redirectToPin) redirect("/join/pin");
+  return { ok: false, error: "Could not register." };
 }
 
 export async function loginAction(
@@ -222,6 +233,7 @@ export async function resetPinVerifyAction(
   const email = normalizeEmail(String(formData.get("email") ?? ""));
   const code = String(formData.get("code") ?? "");
 
+  let redirectToPin = false;
   try {
     await verifyEmailOtp({ destination: email, purpose: "reset", code });
     const player = await findPlayerByEmail(email);
@@ -239,21 +251,28 @@ export async function resetPinVerifyAction(
       };
     }
     const token = await rotatePlayerSession(player.id);
+
+    let emailDelivered = false;
+    try {
+      const delivery = await sendPinEmail(email, pin, "reset");
+      emailDelivered = delivery.sent;
+    } catch {
+      emailDelivered = false;
+    }
+
+    const message = emailDelivered
+      ? "PIN reset. Save your new login PIN (not the verification code) — it was also emailed."
+      : "PIN reset. Email not sent — copy this login PIN (not the verification code).";
+
+    // Same as register: avoid /join/reset session redirect skipping PinReveal.
+    await setPinFlash({ pin, email, message, emailDelivered });
     await setSessionCookie(token);
-    const delivery = await sendPinEmail(email, pin, "reset");
-    return {
-      ok: true,
-      step: "done",
-      pin,
-      email,
-      emailDelivered: delivery.sent,
-      message: delivery.sent
-        ? "PIN reset. Save your new login PIN (not the verification code) — it was also emailed."
-        : "PIN reset. Email not sent — copy this login PIN (not the verification code).",
-    };
+    redirectToPin = true;
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Reset failed." };
   }
+  if (redirectToPin) redirect("/join/pin");
+  return { ok: false, error: "Reset failed." };
 }
 
 /**
