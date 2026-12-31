@@ -213,9 +213,9 @@ export async function findPlayerByToken(
   const sql = await ensureDb();
   const rows = await sql`
     SELECT p.id, p.display_name, p.team_id, p.session_token, p.email, p.pin_hash,
-           p.contact_verified_at, p.created_at, t.name AS team_name
+           p.contact_verified_at, p.created_at, COALESCE(t.name, '') AS team_name
     FROM players p
-    JOIN teams t ON t.id = p.team_id
+    LEFT JOIN teams t ON t.id = p.team_id
     WHERE p.session_token = ${token}
     LIMIT 1
   `;
@@ -228,12 +228,14 @@ export async function findPlayerByEmail(
   email: string,
 ): Promise<(Player & { team_name: string }) | null> {
   const sql = await ensureDb();
+  const normalized = email.trim().toLowerCase();
+  // Case-insensitive match; LEFT JOIN so a missing team row cannot hide the player.
   const rows = await sql`
     SELECT p.id, p.display_name, p.team_id, p.session_token, p.email, p.pin_hash,
-           p.contact_verified_at, p.created_at, t.name AS team_name
+           p.contact_verified_at, p.created_at, COALESCE(t.name, '') AS team_name
     FROM players p
-    JOIN teams t ON t.id = p.team_id
-    WHERE p.email = ${email}
+    LEFT JOIN teams t ON t.id = p.team_id
+    WHERE p.email IS NOT NULL AND LOWER(p.email) = ${normalized}
     LIMIT 1
   `;
   const row = rows[0];
@@ -327,17 +329,34 @@ export async function registerVerifiedPlayer(params: {
   if (name.length > 60) throw new Error("Name is too long.");
 
   const existing = await findPlayerByEmail(email);
-  if (existing) throw new Error("That email is already registered. Log in with your PIN.");
+  if (existing?.pin_hash) {
+    throw new Error("That email is already registered. Log in with your PIN.");
+  }
 
   const team = await findOrCreateTeam(sql, params.teamName);
   const token = randomUUID();
-  try {
+
+  // Soft cutover: claim an email row that never received a PIN (should be rare).
+  if (existing && !existing.pin_hash) {
     await sql`
-      INSERT INTO players (display_name, team_id, session_token, email, pin_hash, contact_verified_at)
-      VALUES (${name}, ${team.id}, ${token}, ${email}, ${params.pinHash}, NOW())
+      UPDATE players
+      SET display_name = ${name},
+          team_id = ${team.id},
+          session_token = ${token},
+          email = ${email},
+          pin_hash = ${params.pinHash},
+          contact_verified_at = NOW()
+      WHERE id = ${existing.id}
     `;
-  } catch {
-    throw new Error("That email is already registered. Log in with your PIN.");
+  } else {
+    try {
+      await sql`
+        INSERT INTO players (display_name, team_id, session_token, email, pin_hash, contact_verified_at)
+        VALUES (${name}, ${team.id}, ${token}, ${email}, ${params.pinHash}, NOW())
+      `;
+    } catch {
+      throw new Error("That email is already registered. Log in with your PIN.");
+    }
   }
 
   const player = await findPlayerByToken(token);

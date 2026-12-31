@@ -8,15 +8,32 @@ import {
   registerVerifyAction,
   type ActionState,
 } from "@/app/actions";
+import { EMAIL_STORAGE_KEY, PinReveal } from "./PinReveal";
 import { OtpReveal } from "./OtpReveal";
-import { PinReveal } from "./PinReveal";
 
 const initial: ActionState = { ok: false };
 
 type Mode = "register" | "login";
 
-export function JoinForm() {
-  const [mode, setMode] = useState<Mode>("register");
+type Props = {
+  initialMode?: Mode;
+  initialEmail?: string;
+};
+
+function readStoredEmail(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(EMAIL_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function JoinForm({ initialMode = "register", initialEmail = "" }: Props) {
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const [loginEmail, setLoginEmail] = useState(
+    () => initialEmail || readStoredEmail(),
+  );
   const [regStart, regStartAction, regStartPending] = useActionState(
     registerStartAction,
     initial,
@@ -34,6 +51,7 @@ export function JoinForm() {
     return (
       <PinReveal
         pin={donePin}
+        email={regVerify.email}
         message={regVerify.message}
         emailDelivered={regVerify.emailDelivered === true}
       />
@@ -136,7 +154,7 @@ export function JoinForm() {
             <p className="hint">
               Join with the same team name as your coworkers. You&apos;ll get a verification code
               (emailed when Resend is configured, otherwise shown on screen), then a 6-digit login
-              PIN.
+              PIN. Remember the email — you need it to log in later.
             </p>
             {regStart.error ? (
               <p className="form-error" role="alert">
@@ -158,24 +176,29 @@ export function JoinForm() {
               required
               maxLength={254}
               placeholder="you@company.com"
-              autoComplete="email"
+              autoComplete="username"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
             />
           </label>
           <label>
             Login PIN
             <input
               name="pin"
-              type="password"
+              type="text"
               inputMode="numeric"
               pattern="\d{6}"
               maxLength={6}
               required
-              autoComplete="current-password"
+              autoComplete="one-time-code"
               placeholder="6 digits"
+              spellCheck={false}
             />
           </label>
           <p className="hint">
-            Forgot your PIN? <Link href="/join/reset">Reset it</Link>.
+            Use the <strong>same email</strong> you registered with and your 6-digit{" "}
+            <strong>login PIN</strong> (not the verification code). Forgot PIN?{" "}
+            <Link href="/join/reset">Reset it</Link>.
           </p>
           {login.error ? (
             <p className="form-error" role="alert">
