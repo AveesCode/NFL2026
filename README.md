@@ -6,7 +6,8 @@ Web app for teams and members to predict NFL playoff game scores. Picks lock at 
 
 - Next.js (App Router) + TypeScript + Tailwind
 - Postgres via Neon serverless driver (`@neondatabase/serverless`) — works on Vercel
-- Participant auth: **registration code** (admin-issued) + email + 6-digit login PIN (bcrypt-hashed). Company-only challenge — no Resend required.
+- Participant auth: **registration code** (admin-issued) + email + 6-digit login PIN (bcrypt-hashed). Company-only challenge.
+- Optional email: **Mailgun** (preferred) or Resend for OTP/PIN delivery; on-screen PIN/OTP remains if send fails
 - Admin PIN (`ADMIN_PIN`) for schedule/scores, registration codes, and participant tools
 
 ## Environment variables
@@ -17,9 +18,21 @@ Web app for teams and members to predict NFL playoff game scores. Picks lock at 
 | `ADMIN_PIN` | No | PIN for `/admin` (schedule sync, scores, registration codes, participants). Default: `nfl2026` (change for any shared URL). |
 | `CRON_SECRET` | For cron | Bearer token for `GET`/`POST` `/api/cron/sync-schedule`. Set in Vercel so daily cron can run. |
 | `AUTH_PEPPER` | Optional | Extra server-side pepper mixed into PIN/OTP hashes. Generate once; store only in Vercel. |
-| `RESEND_*` / `AUTH_DELIVERY` | Optional | **Not required.** Left for optional best-effort PIN email only; onboarding does not depend on Resend. |
+| `MAILGUN_API_KEY` | Optional | Mailgun private API key (Vercel/local env only — never commit). |
+| `MAILGUN_DOMAIN` | Optional | Mailgun sending domain (e.g. sandbox `….mailgun.org` or a verified domain). |
+| `MAILGUN_BASE_URL` | Optional | Default `https://api.mailgun.net` (EU: `https://api.eu.mailgun.net`). |
+| `EMAIL_FROM` | Optional | From address allowed by the provider (sandbox: usually `postmaster@YOUR_DOMAIN`). |
+| `RESEND_API_KEY` | Optional | Used only if Mailgun is not configured. |
+| `AUTH_DELIVERY` | Optional | `auto` (default) or `screen` (never send email; on-screen codes only). |
 
-Copy `.env.example` → `.env.local` for local development. On Vercel, set the same vars in Project → Settings → Environment Variables.
+Copy `.env.example` → `.env.local` for local development. On Vercel, set the same vars in Project → Settings → Environment Variables. **Never commit real API keys.**
+
+### Optional Mailgun setup
+
+1. Create a Mailgun account / domain (sandbox is fine for testing).
+2. Set Vercel Production env: `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, `EMAIL_FROM`, optional `MAILGUN_BASE_URL`.
+3. **Sandbox limitation:** Mailgun sandbox only delivers to **Authorized Recipients** listed in the Mailgun dashboard. Add each tester’s email there, or upgrade/verify a custom domain for broader delivery.
+4. Redeploy. If send fails, the UI still shows OTP/PIN on screen.
 
 Session cookies use an httpOnly `nfl_challenge_session` token stored in Postgres (`players.session_token`). **Self-register requires a valid unused registration code** from admin, plus email + name + team → login PIN shown once.
 
@@ -55,7 +68,8 @@ See the checklist: ask your Project for `docs/vercel-deploy.md`, or follow:
 3. Set `ADMIN_PIN` to a private value
 4. Set `CRON_SECRET` to a long random string (enables daily schedule sync at 15:00 UTC)
 5. Optional: set `AUTH_PEPPER`
-6. Deploy — URL will be like `https://nfl-2026-supersolar.vercel.app` (or your custom domain)
+6. Optional email: `MAILGUN_API_KEY` + `MAILGUN_DOMAIN` + `EMAIL_FROM` (and `MAILGUN_BASE_URL` if needed)
+7. Deploy — URL will be like `https://nfl-2026-supersolar.vercel.app` (or your custom domain)
 
 ### Schedule & score sync in production
 
