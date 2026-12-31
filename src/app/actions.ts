@@ -33,6 +33,9 @@ export type ActionState = {
   error?: string;
   message?: string;
   pin?: string;
+  /** Shown when email was not delivered — copy this OTP on screen. */
+  otp?: string;
+  emailDelivered?: boolean;
   step?: "otp" | "done";
   email?: string;
 };
@@ -67,12 +70,27 @@ export async function registerStartAction(
       purpose: "register",
       meta: { displayName, teamName },
     });
-    await sendOtpEmail(email, code, "register");
+    const delivery = await sendOtpEmail(email, code, "register");
+    if (delivery.sent) {
+      return {
+        ok: true,
+        step: "otp",
+        email,
+        emailDelivered: true,
+        message: "Check your email for a 6-digit code.",
+      };
+    }
+    return {
+      ok: true,
+      step: "otp",
+      email,
+      otp: code,
+      emailDelivered: false,
+      message: "Email not sent — copy this verification code.",
+    };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not send code." };
+    return { ok: false, error: e instanceof Error ? e.message : "Could not start registration." };
   }
-
-  return { ok: true, step: "otp", email, message: "Check your email for a 6-digit code." };
 }
 
 export async function registerVerifyAction(
@@ -99,17 +117,16 @@ export async function registerVerifyAction(
       pinHash,
     });
     await setSessionCookie(player.session_token);
-    try {
-      await sendPinEmail(email, pin, "new");
-    } catch {
-      // PIN is still shown once in the UI if email delivery fails.
-    }
+    const delivery = await sendPinEmail(email, pin, "new");
     return {
       ok: true,
       step: "done",
       pin,
       email,
-      message: "Registered. Save your PIN — it was also emailed to you.",
+      emailDelivered: delivery.sent,
+      message: delivery.sent
+        ? "Registered. Save your PIN — it was also emailed to you."
+        : "Registered. Email not sent — copy and save this PIN.",
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Verification failed." };
@@ -166,11 +183,27 @@ export async function resetPinStartAction(
       return { ok: false, error: "No account with that email." };
     }
     const code = await startEmailOtp({ destination: email, purpose: "reset" });
-    await sendOtpEmail(email, code, "reset");
+    const delivery = await sendOtpEmail(email, code, "reset");
+    if (delivery.sent) {
+      return {
+        ok: true,
+        step: "otp",
+        email,
+        emailDelivered: true,
+        message: "Check your email for a 6-digit code.",
+      };
+    }
+    return {
+      ok: true,
+      step: "otp",
+      email,
+      otp: code,
+      emailDelivered: false,
+      message: "Email not sent — copy this verification code.",
+    };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not send code." };
+    return { ok: false, error: e instanceof Error ? e.message : "Could not start PIN reset." };
   }
-  return { ok: true, step: "otp", email, message: "Check your email for a 6-digit code." };
 }
 
 export async function resetPinVerifyAction(
@@ -190,17 +223,16 @@ export async function resetPinVerifyAction(
     await updatePlayerPinHash(player.id, pinHash);
     const token = await rotatePlayerSession(player.id);
     await setSessionCookie(token);
-    try {
-      await sendPinEmail(email, pin, "reset");
-    } catch {
-      // Still show PIN once.
-    }
+    const delivery = await sendPinEmail(email, pin, "reset");
     return {
       ok: true,
       step: "done",
       pin,
       email,
-      message: "PIN reset. Save your new PIN — it was also emailed to you.",
+      emailDelivered: delivery.sent,
+      message: delivery.sent
+        ? "PIN reset. Save your new PIN — it was also emailed to you."
+        : "PIN reset. Email not sent — copy and save this PIN.",
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Reset failed." };

@@ -448,6 +448,29 @@ a {
   font-weight: 600;
 }
 
+.form-warn {
+  margin: 0;
+  color: var(--amber-deep);
+  font-weight: 700;
+}
+
+.otp-reveal {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  background: rgba(217, 119, 6, 0.1);
+}
+
+.otp-reveal__code {
+  margin: 0;
+  font-family: var(--font-display), ui-monospace, monospace;
+  font-size: 1.75rem;
+  letter-spacing: 0.35em;
+  color: var(--navy);
+}
+
 .game-list {
   display: grid;
   gap: 1rem;

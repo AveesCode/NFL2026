@@ -8,6 +8,7 @@ import {
   registerVerifyAction,
   type ActionState,
 } from "@/app/actions";
+import { OtpReveal } from "./OtpReveal";
 import { PinReveal } from "./PinReveal";
 
 const initial: ActionState = { ok: false };
@@ -30,7 +31,13 @@ export function JoinForm() {
   const donePin = regVerify.ok && regVerify.step === "done" ? regVerify.pin : undefined;
 
   if (donePin) {
-    return <PinReveal pin={donePin} message={regVerify.message} />;
+    return (
+      <PinReveal
+        pin={donePin}
+        message={regVerify.message}
+        emailDelivered={regVerify.emailDelivered === true}
+      />
+    );
   }
 
   return (
@@ -60,9 +67,11 @@ export function JoinForm() {
         otpEmail ? (
           <form action={regVerifyAction} className="panel-form">
             <input type="hidden" name="email" value={otpEmail} />
-            <p className="hint">
-              We emailed a code to <strong>{otpEmail}</strong>. Enter it to finish registration.
-            </p>
+            <OtpReveal
+              code={regStart.otp ?? ""}
+              email={otpEmail}
+              emailDelivered={regStart.emailDelivered === true}
+            />
             <label>
               Verification code
               <input
@@ -73,6 +82,7 @@ export function JoinForm() {
                 required
                 autoComplete="one-time-code"
                 placeholder="123456"
+                defaultValue={regStart.otp && regStart.emailDelivered === false ? regStart.otp : ""}
               />
             </label>
             {regVerify.error ? (
@@ -124,17 +134,17 @@ export function JoinForm() {
               />
             </label>
             <p className="hint">
-              Join with the same team name as your coworkers. We&apos;ll email a verification code,
-              then give you a 6-digit login PIN.
+              Join with the same team name as your coworkers. You&apos;ll get a verification code
+              (emailed when Resend is configured, otherwise shown on screen), then a 6-digit login
+              PIN.
             </p>
             {regStart.error ? (
               <p className="form-error" role="alert">
                 {regStart.error}
               </p>
             ) : null}
-            {regStart.message ? <p className="form-ok">{regStart.message}</p> : null}
             <button type="submit" disabled={regStartPending} className="btn-primary">
-              {regStartPending ? "Sending code…" : "Send verification code"}
+              {regStartPending ? "Creating code…" : "Get verification code"}
             </button>
           </form>
         )
@@ -165,8 +175,7 @@ export function JoinForm() {
             />
           </label>
           <p className="hint">
-            Forgot your PIN?{" "}
-            <Link href="/join/reset">Reset it by email</Link>.
+            Forgot your PIN? <Link href="/join/reset">Reset it</Link>.
           </p>
           {login.error ? (
             <p className="form-error" role="alert">
